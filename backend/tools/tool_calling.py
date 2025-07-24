@@ -64,7 +64,7 @@ search_linkedin_posts_mcp_tool_def = {
 
 web_search_mcp_tool_def = {
     "name": "web_search",
-    "description": "Search the internet for information. Use this to find information that you wouldn't be able to find internally.",
+    "description": "Search the internet for information.",
     "parameters": {
         "type": "object",
         "properties": {

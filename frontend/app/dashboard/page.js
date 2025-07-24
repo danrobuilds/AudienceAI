@@ -23,6 +23,7 @@ function DashboardContent() {
   const [generateImage, setGenerateImage] = useState(false);
   const [generations, setGenerations] = useState([]);
   const [currentGeneration, setCurrentGeneration] = useState(null);
+  const [error, setError] = useState(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [processingSteps, setProcessingSteps] = useState([]);
   const [isInitialGeneration, setIsInitialGeneration] = useState(false);
@@ -138,6 +139,7 @@ function DashboardContent() {
     }
 
     setProcessing(true);
+    setError(null);
     setIsInitialGeneration(true);
     simulateProcessingSteps(false);
 
@@ -204,7 +206,10 @@ function DashboardContent() {
       }
     } catch (error) {
       console.error("Generation error:", error);
-      // Handle error - could show error state in the content view
+      const errorMessage = error.response?.data?.detail || error.message || "An unexpected error occurred.";
+      setError(errorMessage);
+      setCurrentGeneration(null);
+      router.push('/dashboard', undefined, { shallow: true });
     } finally {
       setProcessing(false);
       setIsInitialGeneration(false);
@@ -537,6 +542,14 @@ function DashboardContent() {
               <h1 className="text-4xl font-semibold text-gray-900 mb-2">Hi, I'm Audy.</h1>
               <h2 className="text-2xl text-gray-600 mb-4">What should I work on?</h2>
               
+              {/* Error Display */}
+              {error && (
+                <div className="text-red-200 rounded-lg relative mb-4" role="alert">
+                  <strong className="font-bold">Error: </strong>
+                  <span className="block sm:inline">{error}</span>
+                </div>
+              )}
+
               {/* Input */}
               <div className="flex items-start gap-4 mb-6">
                 <div className="flex-1">

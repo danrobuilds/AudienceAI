@@ -3,258 +3,127 @@ import json
 from typing import Dict, Any, Optional
 from langchain_core.messages import SystemMessage, HumanMessage
 from services.openai_service import initialize_llm
-from agent.agent_calling import AGENT_REGISTRY
 from agent.context import get_company_context
+from tools.tool_calling import (
+    search_document_library_mcp_tool_def,
+    web_search_mcp_tool_def,
+    search_linkedin_posts_mcp_tool_def,
+    search_blog_posts_mcp_tool_def,
+    image_web_search_mcp_tool_def,
+    generate_image_mcp_tool_def,
+    create_diagram_mcp_tool_def,
+    call_mcp_tools,
+)
 
-def build_router_functions():
-    """Build OpenAI function schema for agent routing"""
-    return [{
-        "name": "dispatch_agent",
-        "description": "Select which specialized agent should handle the user's follow-up request to modify existing content.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "agent": {
-                    "type": "string",
-                    "enum": list(AGENT_REGISTRY.keys()),
-                    "description": "The agent to dispatch the request to"
-                },
-                "args": {
-                    "type": "object",
-                    "properties": {},
-                    "additionalProperties": False,
-                    "description": "Arguments to pass to the selected agent"
-                },
-                "reasoning": {
-                    "type": "string",
-                    "description": "Brief explanation of why this agent was chosen"
-                }
-            },
-            "required": ["agent", "args", "reasoning"],
-            "additionalProperties": False
-        },
-        "strict": True
-    }]
+# -------------------------------------------------------------------------------------------------
+# Helper – choose appropriate atomic tools for the task
+# -------------------------------------------------------------------------------------------------
+
+def build_atomic_tools():
+    """Return the list of low-level tools that the router LLM can call."""
+    return [
+        search_document_library_mcp_tool_def,
+        web_search_mcp_tool_def,
+        search_linkedin_posts_mcp_tool_def,
+        search_blog_posts_mcp_tool_def,
+        image_web_search_mcp_tool_def,
+        generate_image_mcp_tool_def,
+        create_diagram_mcp_tool_def,
+    ]
+
+# -------------------------------------------------------------------------------------------------
+# Primary entry point – handle follow-up queries
+# -------------------------------------------------------------------------------------------------
 
 async def route_followup_query(
     followup_query: str,
     existing_content: Dict[str, Any],
     modality: str,
     tenant_id: str,
-    async_log_callback: Optional[callable] = None
+    async_log_callback: Optional[callable] = None,
 ) -> Dict[str, Any]:
-    """
-    Route a follow-up query to the appropriate agent(s) and update existing content.
-    
-    """
-    
-    async def _log(message):
+    """Handle a follow-up request by letting a single LLM session call atomic tools directly."""
+
+    async def _log(msg: str):
         if async_log_callback:
-            await asyncio.wait_for(async_log_callback(message), timeout=5.0)
+            await asyncio.wait_for(async_log_callback(msg), timeout=5.0)
         else:
-            print(f"[ROUTER] {message}")
-    
-    await _log(f"Routing follow-up query: {followup_query[:100]}...")
-    
-    try:
-        # Initialize router LLM
-        router_llm = initialize_llm()
-        
-        # Get company context
-        company_context = await get_company_context(tenant_id)
-        
-        # Build router system message
-        router_system_msg = f"""
-        You are the routing brain of a marketing-content workflow handling follow-up requests.
-        
-        Available agents:
-        - info: {AGENT_REGISTRY["info"]["description"]}
-        - compose: {AGENT_REGISTRY["compose"]["description"]}
-        - multimodal: {AGENT_REGISTRY["multimodal"]["description"]}
-        
-        Current content state:
-        - Post content: {existing_content.get('post_content', 'Not generated')[:200]}...
-        - Generated images: {len(existing_content.get('generated_images', []))} images
-        - Modality: {modality}
-        
-        Company context: {company_context}
-        
-        Analyze the follow-up request and determine which agent should handle it.
-        
-        Examples:
-        - "Make the post more engaging" -> compose (rewrite the post)
-        - "Add more statistics" -> info (gather more information)
-        - "Change the image to be more professional" -> multimodal (regenerate image)
-        - "Rewrite with a different tone" -> compose (rewrite the post)
-        - "Add more context about the industry" -> info (gather more information)
-        
-        Return ONLY the function call to dispatch_agent. Do not explain your reasoning beyond the reasoning field.
-        """
-        
-        # Prepare messages
-        messages = [
-            SystemMessage(content=router_system_msg),
-            HumanMessage(content=f"Follow-up request: {followup_query}")
-        ]
-        
-        # Get router decision
-        router_llm_with_tools = router_llm.bind_tools(build_router_functions(), tool_choice="auto")
-        response = await router_llm_with_tools.ainvoke(messages)
-        
+            print(f"[ROUTER] {msg}")
+
+    await _log(f"Processing follow-up: {followup_query[:80]}…")
+
+    # ----------------------------------------------------------------------
+    # Build initial prompt
+    # ----------------------------------------------------------------------
+    company_ctx = await get_company_context(tenant_id)
+
+    system_msg = SystemMessage(
+        content=f"""
+        You are an expert marketing-content editor. Your job is to update the existing post so it fully addresses the user's follow-up request.
+
+        You have access to several tools for research and media generation. Use them only when needed:
+        - search_document_library, web_search            → gather company docs or external facts
+        - search_linkedin_posts, search_blog_posts       → get reference examples
+        - image_web_search, generate_image, create_diagram → create or find visuals
+
+        Workflow guideline:
+        1. Think if you already have enough info to comply with the follow-up. If not, call one or more research tools.
+        2. Once informed, rewrite or extend the post directly in the chat. Use the search_linkedin_posts or search_blog_posts tools to find examples of successful posts if needed.
+        3. Call a visual-creation tool only if the follow-up specifically asks for imagery changes.
+        4. When finished, reply with a JSON object {{"post_content": str, "generated_images": list}} and NOTHING else.
+        """)
+
+    human_msg = HumanMessage(
+        content=f"""
+        Follow-up request: {followup_query}
+
+        Current content:
+        Post: {existing_content.get('post_content', '')[:400]}
+        Images: {len(existing_content.get('generated_images', []))} attached
+        Platform: {modality}
+        """)
+
+    # ----------------------------------------------------------------------
+    # Run the LLM loop with tool calling
+    # ----------------------------------------------------------------------
+    llm = initialize_llm()
+    llm_with_tools = llm.bind_tools(build_atomic_tools(), tool_choice="auto")
+
+    messages = [system_msg, human_msg]
+    generated_images: list = []
+    max_rounds = 3
+    final_response = None
+
+    for _ in range(max_rounds):
+        response = await llm_with_tools.ainvoke(messages)
+        messages.append(response)
+
         if not response.tool_calls:
-            await _log("Router did not call any tools, treating as compose request")
-            # Default to compose if no tool call
-            return await _handle_compose_followup(
-                followup_query, existing_content, modality, tenant_id, async_log_callback
-            )
-        
-        # Extract routing decision
-        tool_call = response.tool_calls[0]
-        dispatch_args = tool_call["args"]
-        
-        selected_agent = dispatch_args["agent"]
-        agent_args = dispatch_args["args"]
-        reasoning = dispatch_args.get("reasoning", "No reasoning provided")
-        
-        await _log(f"Router selected agent '{selected_agent}': {reasoning}")
-        
-        # Route to appropriate handler
-        if selected_agent == "info":
-            return await _handle_info_followup(
-                followup_query, existing_content, modality, tenant_id, async_log_callback, agent_args
-            )
-        elif selected_agent == "compose":
-            return await _handle_compose_followup(
-                followup_query, existing_content, modality, tenant_id, async_log_callback, agent_args
-            )
-        elif selected_agent == "multimodal":
-            return await _handle_multimodal_followup(
-                followup_query, existing_content, modality, tenant_id, async_log_callback, agent_args
-            )
-        else:
-            await _log(f"Unknown agent: {selected_agent}, defaulting to compose")
-            return await _handle_compose_followup(
-                followup_query, existing_content, modality, tenant_id, async_log_callback
-            )
-            
-    except Exception as e:
-        await _log(f"Router error: {e}")
-        # Fallback to compose agent for any errors
-        return await _handle_compose_followup(
-            followup_query, existing_content, modality, tenant_id, async_log_callback
-        )
+            final_response = response
+            break
 
-async def _handle_info_followup(
-    followup_query: str,
-    existing_content: Dict[str, Any],
-    modality: str,
-    tenant_id: str,
-    async_log_callback: Optional[callable],
-    agent_args: Dict[str, Any] = None
-) -> Dict[str, Any]:
-    """Handle follow-up queries that need more information gathering"""
-    
-    async def _log(message):
-        if async_log_callback:
-            await asyncio.wait_for(async_log_callback(message), timeout=5.0)
-        else:
-            print(f"[INFO_FOLLOWUP] {message}")
-    
-    await _log("Gathering additional information for follow-up...")
-    
-    # Get the info agent
-    info_agent = AGENT_REGISTRY["info"]["entrypoint"]
-    
-    # Call info agent with correct signature
-    gathered_info = await info_agent(
-        user_prompt_text=followup_query,
-        llm=initialize_llm(),
-        async_log_callback=async_log_callback,
-        company_context=await get_company_context(tenant_id),
-        tenant_id=tenant_id
-    )
-    
-    # Now call compose agent with the new information
-    return await _handle_compose_followup(
-        followup_query, existing_content, modality, tenant_id, async_log_callback, 
-        {"gathered_info": gathered_info}
-    )
+        # Execute all requested tools concurrently and feed the outputs back
+        tool_messages, new_images = await call_mcp_tools(response, async_log_callback, tenant_id)
+        generated_images.extend(new_images)
+        messages.extend(tool_messages)
 
-async def _handle_compose_followup(
-    followup_query: str,
-    existing_content: Dict[str, Any],
-    modality: str,
-    tenant_id: str,
-    async_log_callback: Optional[callable],
-    agent_args: Dict[str, Any] = None
-) -> Dict[str, Any]:
-    """Handle follow-up queries that need post content modification"""
-    
-    async def _log(message):
-        if async_log_callback:
-            await asyncio.wait_for(async_log_callback(message), timeout=5.0)
-        else:
-            print(f"[COMPOSE_FOLLOWUP] {message}")
-    
-    await _log("Modifying post content based on follow-up...")
-    
-    # Get the compose agent
-    compose_agent = AGENT_REGISTRY["compose"]["entrypoint"]
-    
-    # Call compose agent with correct signature
-    updated_response = await compose_agent(
-        user_prompt_text=f"Original request resulted in: {existing_content.get('post_content', '')}. Now modify it based on this follow-up: {followup_query}",
-        gathered_info=agent_args.get("gathered_info", "No additional information gathered") if agent_args else "No additional information gathered",
-        llm=initialize_llm(),
-        async_log_callback=async_log_callback,
-        company_context=await get_company_context(tenant_id),
-        modality=modality,
-        tenant_id=tenant_id
-    )
-    
-    # Update existing content with new post content
-    updated_content = existing_content.copy()
-    updated_content["post_content"] = updated_response.get("post_content", updated_response)
-    
-    # Update image description if provided
-    if isinstance(updated_response, dict) and "image_description" in updated_response:
-        updated_content["image_description"] = updated_response["image_description"]
-    
-    return updated_content
+    if final_response is None:
+        # Fail-safe: if the model never stopped calling tools
+        final_response = await llm.ainvoke(messages + [HumanMessage(content="Please now provide the final JSON object as instructed above.")])
 
-async def _handle_multimodal_followup(
-    followup_query: str,
-    existing_content: Dict[str, Any],
-    modality: str,
-    tenant_id: str,
-    async_log_callback: Optional[callable],
-    agent_args: Dict[str, Any] = None
-) -> Dict[str, Any]:
-    """Handle follow-up queries that need image/media modification"""
-    
-    async def _log(message):
-        if async_log_callback:
-            await asyncio.wait_for(async_log_callback(message), timeout=5.0)
-        else:
-            print(f"[MULTIMODAL_FOLLOWUP] {message}")
-    
-    await _log("Modifying visual content based on follow-up...")
-    
-    # Get the multimodal agent
-    multimodal_agent = AGENT_REGISTRY["multimodal"]["entrypoint"]
-    
-    # Call multimodal agent with correct signature
-    new_images = await multimodal_agent(
-        post_content=existing_content.get("post_content", ""),
-        modality=modality,
-        llm=initialize_llm(),
-        async_log_callback=async_log_callback,
-        tenant_id=tenant_id,
-        image_description=f"Based on this follow-up request: {followup_query}. Previous image description: {existing_content.get('image_description', 'No previous description')}"
-    )
-    
-    # Update existing content with new images
-    updated_content = existing_content.copy()
-    updated_content["generated_images"] = new_images
-    
-    return updated_content
+    # ----------------------------------------------------------------------
+    # Parse / assemble return payload
+    # ----------------------------------------------------------------------
+    try:
+        result_obj = json.loads(final_response.content)
+        post_content = result_obj.get("post_content", existing_content.get("post_content", ""))
+    except Exception:
+        # Model didn't output strict JSON – fallback to raw content string
+        post_content = final_response.content
+
+    updated = existing_content.copy()
+    updated["post_content"] = post_content
+    if generated_images:
+        updated.setdefault("generated_images", []).extend(generated_images)
+
+    return updated

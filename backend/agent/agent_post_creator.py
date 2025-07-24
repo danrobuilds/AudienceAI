@@ -41,7 +41,7 @@ async def create_viral_post(user_prompt_text: str, gathered_info: str, llm, asyn
 
             Gathered Information: {gathered_info}
 
-            Find an example of a successful post and copy the format exactly. This will lay the groundwork for creating the text and image for marketing content that satisfies the user's original request.
+            Find examples of successful posts and take inspiration from it. This will lay the groundwork for creating the text and image for marketing content that satisfies the user's original request.
             
             After gathering examples, I'll ask you to create the final structured content.
 
