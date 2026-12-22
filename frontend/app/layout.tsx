@@ -1,54 +1,23 @@
-'use client';
-
-import React, { useEffect } from "react";
-import { useRouter, usePathname } from "next/navigation";
-import { isAuthenticated } from "./services/auth";
+import React from "react";
+import type { Metadata } from "next";
+import { Inter } from "next/font/google";
+import AuthGate from "./components/AuthGate";
 import "./globals.css";
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  const router = useRouter();
-  const pathname = usePathname();
+const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 
-  useEffect(() => {
-    // Handle authentication routing
-    const handleAuth = () => {
-      const isAuth = isAuthenticated();
-      
-      // If user is on signin page and authenticated, redirect to dashboard
-      if (pathname === '/signin' && isAuth) {
-        router.push('/dashboard');
-        return;
-      }
-      
-      // If user is on dashboard and not authenticated, redirect to signin
-      if (pathname.startsWith('/dashboard') && !isAuth) {
-        router.push('/signin');
-        return;
-      }
-      
-      // If user is on root and authenticated, redirect to dashboard
-      if (pathname === '/' && isAuth) {
-        router.push('/dashboard');
-        return;
-      }
-    };
+export const metadata: Metadata = {
+  title: "AudienceAI: AI content for your brand",
+  description:
+    "AI agents that understand your business and create on-brand content optimized for your audience.",
+};
 
-    handleAuth();
-  }, [pathname, router]);
-
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <head>
-        <title>AudienceAI - Create Viral Content with AI</title>
-        <meta name="description" content="Transform your social media presence with AI that understands your brand and generates posts that actually engage your audience." />
-      </head>
+    <html lang="en" className={inter.variable}>
       <body className="antialiased">
-        {children}
+        <AuthGate>{children}</AuthGate>
       </body>
     </html>
   );
-} 
+}

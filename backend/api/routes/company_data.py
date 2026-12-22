@@ -77,7 +77,13 @@ async def update_company_data(data: CompanyDataUpdate, tenant_id: str = "dummy_t
                 "message": "Company data updated successfully",
                 "data": response.data[0]
             }
-            
+
+        logger.warning(f"No tenant updated with ID: {tenant_id}")
+        return {
+            "success": False,
+            "error": "Company data not found"
+        }
+
     except Exception as e:
         logger.error(f"Error updating company data: {e}")
         raise HTTPException(status_code=500, detail="Failed to update company data") 

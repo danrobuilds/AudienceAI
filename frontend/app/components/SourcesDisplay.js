@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, ExternalLink } from 'lucide-react';
+import { ChevronDown, ChevronRight, ExternalLink, FileText, Globe, TrendingUp, BookOpen } from 'lucide-react';
 
 // Source extraction functions (moved from sourceExtractor.js)
 
@@ -108,12 +108,45 @@ function extractSourcesFromLogs(logs) {
 }
 
 // Main Sources Display Component
+function SourceRow({ icon: Icon, tone, title, meta, url }) {
+  return (
+    <li className="flex items-start gap-3 px-5 py-3">
+      <div className={`mt-0.5 flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md ${tone}`}>
+        <Icon className="h-3.5 w-3.5" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="line-clamp-2 text-xs font-medium leading-snug text-slate-800">{title}</p>
+        {meta && <p className="mt-0.5 text-[11px] text-slate-500">{meta}</p>}
+      </div>
+      {url && (
+        <a
+          href={url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="btn-icon h-7 w-7 flex-shrink-0"
+          aria-label="Open source"
+        >
+          <ExternalLink className="h-3.5 w-3.5" />
+        </a>
+      )}
+    </li>
+  );
+}
+
+function hostnameOf(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return null;
+  }
+}
+
 const SourcesDisplay = ({ sources, logs }) => {
   const [expanded, setExpanded] = useState(true);
-  
+
   // If logs are provided, extract sources from them
   const extractedSources = logs ? extractSourcesFromLogs(logs) : sources;
-  
+
   if (!extractedSources || Object.values(extractedSources).every(arr => arr.length === 0)) {
     return null;
   }
@@ -121,88 +154,58 @@ const SourcesDisplay = ({ sources, logs }) => {
   const totalSources = Object.values(extractedSources).reduce((sum, arr) => sum + arr.length, 0);
 
   return (
-    <div className="mt-4 p-3 bg-gray-50 rounded-lg border border-gray-100">
+    <div className="card overflow-hidden">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center justify-between w-full text-left"
+        className="flex w-full items-center justify-between px-5 py-3.5 text-left hover:bg-slate-50"
       >
-        <span className="text-sm font-medium text-gray-700">
-          📚 Sources ({totalSources})
+        <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+          <BookOpen className="h-4 w-4 text-slate-400" />
+          Sources
+          <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600">{totalSources}</span>
         </span>
-        {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+        {expanded ? <ChevronDown className="h-4 w-4 text-slate-400" /> : <ChevronRight className="h-4 w-4 text-slate-400" />}
       </button>
-      
+
       {expanded && (
-        <div className="mt-3 space-y-2">
-          {extractedSources.pdfs && extractedSources.pdfs.map((pdf, index) => (
-            <div key={index} className="text-xs text-gray-600 bg-white p-2 rounded border-l-2 border-blue-300">
-              <div className="flex items-center justify-between">
-                <span>📄 {pdf.filename}</span>
-                <div className="flex items-center gap-2">
-                  {pdf.similarityScore && (
-                    <span className="text-blue-600">
-                      {Math.round(pdf.similarityScore * 100)}%
-                    </span>
-                  )}
-                  {pdf.url && (
-                    <a 
-                      href={pdf.url} 
-                      target="_blank" 
-                      rel="noopener noreferrer"
-                      className="text-blue-600 hover:text-blue-800"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
-                  )}
-                </div>
-              </div>
-            </div>
+        <ul className="divide-y divide-slate-100 border-t border-slate-100">
+          {(extractedSources.pdfs || []).map((pdf, index) => (
+            <SourceRow
+              key={`pdf-${index}`}
+              icon={FileText}
+              tone="bg-brand-50 text-brand-600"
+              title={pdf.filename}
+              meta="Company document"
+              url={pdf.url}
+            />
           ))}
-          {extractedSources.webArticles && extractedSources.webArticles.map((article, index) => (
-            <div key={index} className="text-xs text-gray-600 bg-white p-2 rounded border-l-2 border-green-300">
-              <div className="flex items-center justify-between">
-                <span>🌐 {article.title}</span>
-                {article.url && (
-                  <a 
-                    href={article.url} 
-                    target="_blank" 
-                    rel="noopener noreferrer"
-                    className="text-green-600 hover:text-green-800 ml-2"
-                  >
-                    <ExternalLink className="h-3 w-3" />
-                  </a>
-                )}
-              </div>
-            </div>
+          {(extractedSources.webArticles || []).map((article, index) => (
+            <SourceRow
+              key={`web-${index}`}
+              icon={Globe}
+              tone="bg-emerald-50 text-emerald-600"
+              title={article.title.replace(/\.\.\.$/, '')}
+              meta={hostnameOf(article.url) || 'Web'}
+              url={article.url}
+            />
           ))}
-          {extractedSources.viralPosts && extractedSources.viralPosts.map((post, index) => (
-            <div key={index} className="text-xs text-gray-600 bg-white p-2 rounded border-l-2 border-purple-300">
-              <div className="flex items-center justify-between">
-                <span>💼 {post.title}</span>
-                <div className="flex items-center gap-2 ml-2">
-                  {post.similarityScore && (
-                    <span className="text-purple-600">
-                      {Math.round(post.similarityScore * 100)}%
-                    </span>
-                  )}
-                </div>
-              </div>
-              {post.targetAudience && (
-                <div className="text-xs text-gray-500 mt-1">
-                  <strong>Target:</strong> {post.targetAudience.substring(0, 50)}...
-                </div>
-              )}
-              {post.mediaDescription && (
-                <div className="text-xs text-gray-500 mt-1">
-                  <strong>Media:</strong> {post.mediaDescription.substring(0, 50)}...
-                </div>
-              )}
-            </div>
+          {(extractedSources.viralPosts || []).map((post, index) => (
+            <SourceRow
+              key={`post-${index}`}
+              icon={TrendingUp}
+              tone="bg-amber-50 text-amber-600"
+              title={post.title}
+              meta={
+                post.similarityScore
+                  ? `High-performing example · ${Math.round(post.similarityScore * 100)}% match`
+                  : 'High-performing example'
+              }
+            />
           ))}
-        </div>
+        </ul>
       )}
     </div>
   );
 };
 
-export default SourcesDisplay; 
+export default SourcesDisplay;

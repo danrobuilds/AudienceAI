@@ -2,700 +2,727 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Loader, ImageIcon, Plus, Trash2, ChevronDown, ChevronUp, ExternalLink, LogOut } from 'lucide-react';
+import {
+  Loader2,
+  ImageIcon,
+  Trash2,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  Check,
+  AlertCircle,
+  ArrowUp,
+  Download,
+  Wand2,
+  Terminal,
+  CheckCircle2,
+  Clock,
+} from 'lucide-react';
 import { userQueriesAPI } from '../services/api';
-import PDFUploader from '../components/PDFUploader';
 import SourcesDisplay from '../components/SourcesDisplay';
-import Sidebar from '../components/Sidebar';
-import { getTenantId } from '../services/auth';
+import AppShell from '../components/Sidebar';
+import { PLATFORMS, getPlatform } from '../lib/platforms';
+import { loadGenerations, saveGenerations } from '../lib/generations';
+
+const GENERATION_STEPS = [
+  'Understanding your request',
+  'Researching company knowledge and the web',
+  'Studying high-performing examples',
+  'Writing your draft',
+];
+
+const FOLLOWUP_STEPS = [
+  'Analyzing your request',
+  'Updating the content strategy',
+  'Rewriting the draft',
+];
+
+const EXAMPLE_PROMPTS = [
+  'Announce our newest product feature and why it matters to customers',
+  'Share three lessons our team learned this quarter',
+  'Write a thought-leadership post on where our industry is heading',
+];
+
+const STEP_INTERVAL_MS = 10000;
+
+function formatDate(iso) {
+  try {
+    return new Date(iso).toLocaleString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  } catch {
+    return '';
+  }
+}
+
+function parseContentResponse(content) {
+  if (content && typeof content === 'object') {
+    return {
+      post: content.post_content || content.content || '',
+      images: content.generated_images || [],
+      logs: content.logs || [],
+    };
+  }
+  return { post: content || '', images: [], logs: [] };
+}
+
+// ---------------------------------------------------------------------------
+// Small presentational pieces
+// ---------------------------------------------------------------------------
+
+function ProgressSteps({ steps }) {
+  if (steps.length === 0) return null;
+  return (
+    <ol className="space-y-3">
+      {steps.map((step, index) => {
+        const done = index < steps.length - 1;
+        return (
+          <li key={step} className="flex items-center gap-3 text-sm">
+            {done ? (
+              <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-500" />
+            ) : (
+              <Loader2 className="h-4 w-4 flex-shrink-0 animate-spin text-brand-600" />
+            )}
+            <span className={done ? 'text-slate-500' : 'font-medium text-slate-900'}>{step}</span>
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
+
+function PlatformBadge({ modality }) {
+  const platform = getPlatform(modality);
+  const Icon = platform.icon;
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700">
+      <Icon className="h-3.5 w-3.5 text-slate-500" />
+      {platform.label}
+    </span>
+  );
+}
+
+function Switch({ checked, onChange, label }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className="group inline-flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm text-slate-600 hover:bg-slate-100"
+    >
+      <span
+        className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors ${
+          checked ? 'bg-brand-600' : 'bg-slate-300'
+        }`}
+      >
+        <span
+          className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+            checked ? 'translate-x-[18px]' : 'translate-x-0.5'
+          }`}
+        />
+      </span>
+      {label}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Dashboard
+// ---------------------------------------------------------------------------
 
 function DashboardContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const currentGenerationId = searchParams.get('id');
-  
-  // State management
-  const [userPrompt, setUserPrompt] = useState("");
-  const [followupPrompt, setFollowupPrompt] = useState("");
+
+  const [userPrompt, setUserPrompt] = useState('');
+  const [followupPrompt, setFollowupPrompt] = useState('');
   const [processing, setProcessing] = useState(false);
-  const [showPDFUploader, setShowPDFUploader] = useState(false);
-  const [selectedModality, setSelectedModality] = useState("linkedin");
+  const [selectedModality, setSelectedModality] = useState('linkedin');
   const [generateImage, setGenerateImage] = useState(false);
   const [generations, setGenerations] = useState([]);
   const [currentGeneration, setCurrentGeneration] = useState(null);
   const [error, setError] = useState(null);
+  const [followupError, setFollowupError] = useState(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [processingSteps, setProcessingSteps] = useState([]);
-  const [isInitialGeneration, setIsInitialGeneration] = useState(false);
-  const textareaRef = useRef(null);
+  const [isFollowupRunning, setIsFollowupRunning] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const editorRef = useRef(null);
   const userPromptRef = useRef(null);
   const followupPromptRef = useRef(null);
-  const justCreatedGenerationId = useRef(null);
+  const stepTimers = useRef([]);
+  const activeIdRef = useRef(currentGenerationId);
+  const pendingGenerationRef = useRef(null);
+  // Images are kept in memory only (too large for localStorage), keyed by generation id.
+  const imageCache = useRef({});
 
-  // Modality options
-  const modalityOptions = [
-    { id: 'linkedin', label: 'LinkedIn', emoji: '💼' },
-    { id: 'blog', label: 'Blog', emoji: '📝' },
-    { id: 'twitter', label: 'Twitter', emoji: '🐦' },
-    { id: 'instagram', label: 'Instagram', emoji: '📸' },
-  ];
+  const withCachedImages = (generation) =>
+    generation ? { ...generation, generatedImages: imageCache.current[generation.id] || [] } : generation;
 
-  // Helper function to save generations to localStorage without images (max 5 entries)
-  const saveGenerationsToStorage = (generationsArray) => {
-    const generationsForStorage = generationsArray
-      .slice(0, 5) // Keep only the 5 most recent generations
-      .map(gen => ({
-        ...gen,
-        generatedImages: [] // Don't store images in localStorage to avoid size limits
-      }));
-    localStorage.setItem('audienceai_generations', JSON.stringify(generationsForStorage));
-  };
-
-  // Simulate processing steps for better UX
-  const simulateProcessingSteps = (isFollowup = false) => {
-    const steps = isFollowup ? [
-      'Analyzing your modification request...',
-      'Updating content strategy...',
-      'Refining the content...',
-      'Finalizing changes...'
-    ] : [
-      'Understanding your request...',
-      'Researching relevant information...',
-      'Crafting content optimized for your audience...',
-      'Writing final output...'
-    ];
-    
+  // ---- progress steps ------------------------------------------------------
+  const clearSteps = () => {
+    stepTimers.current.forEach(clearTimeout);
+    stepTimers.current = [];
     setProcessingSteps([]);
-    
-    steps.forEach((step, index) => {
-      setTimeout(() => {
-        setProcessingSteps(prev => [...prev, { text: step, completed: false }]);
-      }, index * 10000);
-    });
   };
 
-  // Load generations from localStorage and handle URL changes
+  const startSteps = (steps) => {
+    clearSteps();
+    stepTimers.current = steps.map((step, index) =>
+      setTimeout(() => setProcessingSteps((prev) => [...prev, step]), index * STEP_INTERVAL_MS)
+    );
+  };
+
+  useEffect(() => () => stepTimers.current.forEach(clearTimeout), []);
+
+  // ---- sync view with URL --------------------------------------------------
   useEffect(() => {
-    const savedGenerations = localStorage.getItem('audienceai_generations');
-    if (savedGenerations) {
-      try {
-        const parsedGenerations = JSON.parse(savedGenerations);
-        setGenerations(parsedGenerations);
-        
-        if (currentGenerationId) {
-          const current = parsedGenerations.find(g => g.id === currentGenerationId);
-          if (current) {
-            // Don't override if we just created this generation (it has images in memory)
-            if (justCreatedGenerationId.current !== currentGenerationId) {
-              setCurrentGeneration(current);
-            }
-          }
-        } else {
-          // If no generation ID in URL, clear current generation (new generation view)
-          setCurrentGeneration(null);
-          justCreatedGenerationId.current = null;
-        }
-      } catch (error) {
-        console.error('Error loading generations:', error);
-      }
-    } else if (!currentGenerationId) {
-      // If no saved generations and no current generation ID, ensure we're in new generation view
+    activeIdRef.current = currentGenerationId;
+    const saved = loadGenerations();
+    setGenerations(saved);
+    setFollowupError(null);
+    setLogsExpanded(false);
+
+    if (!currentGenerationId) {
+      setCurrentGeneration(null);
+      return;
+    }
+
+    const found = saved.find((g) => g.id === currentGenerationId);
+    if (found) {
+      setCurrentGeneration(withCachedImages(found));
+    } else if (pendingGenerationRef.current?.id === currentGenerationId) {
+      setCurrentGeneration(pendingGenerationRef.current);
+    } else {
       setCurrentGeneration(null);
     }
   }, [currentGenerationId]);
 
-  // Auto-resize textarea
-  useEffect(() => {
-    const textarea = textareaRef.current;
-    if (textarea && currentGeneration?.generatedPost) {
-      textarea.style.height = 'auto';
-      textarea.style.height = Math.max(textarea.scrollHeight, 200) + 'px';
-    }
-  }, [currentGeneration?.generatedPost]);
+  // ---- auto-resize textareas ----------------------------------------------
+  const autoResize = (el, min) => {
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.max(el.scrollHeight, min) + 'px';
+  };
 
-  // Auto-resize user prompt textarea
-  useEffect(() => {
-    const textarea = userPromptRef.current;
-    if (textarea) {
-      textarea.style.height = 'auto';
-      textarea.style.height = Math.max(textarea.scrollHeight, 48) + 'px'; // min height of 48px (h-12)
-    }
-  }, [userPrompt]);
+  useEffect(() => autoResize(editorRef.current, 320), [currentGeneration?.generatedPost, currentGeneration?.isLoading]);
+  useEffect(() => autoResize(userPromptRef.current, 120), [userPrompt]);
+  useEffect(() => autoResize(followupPromptRef.current, 88), [followupPrompt]);
 
-  // Auto-resize follow-up prompt textarea
-  useEffect(() => {
-    const textarea = followupPromptRef.current;
-    if (textarea) {
-      textarea.style.height = 'auto';
-      textarea.style.height = Math.max(textarea.scrollHeight, 48) + 'px'; // min height of 48px (h-12)
-    }
-  }, [followupPrompt]);
+  // ---- persistence helper --------------------------------------------------
+  const persist = (updater) => {
+    const next = updater(loadGenerations());
+    setGenerations(next);
+    saveGenerations(next);
+    return next;
+  };
 
-  // Handle post generation
+  // ---- actions -------------------------------------------------------------
   const handleGeneratePost = async () => {
-    if (!userPrompt.trim()) {
-      alert("Please enter a prompt for the post.");
-      return;
-    }
+    const prompt = userPrompt.trim();
+    if (!prompt || processing) return;
 
     setProcessing(true);
     setError(null);
-    setIsInitialGeneration(true);
-    simulateProcessingSteps(false);
+    startSteps(GENERATION_STEPS);
 
-    // Create a pending generation immediately and switch to content view
     const generationId = Date.now().toString();
+    const modality = selectedModality;
     const pendingGeneration = {
       id: generationId,
-      userPrompt: userPrompt,
-      selectedModality: selectedModality,
+      userPrompt: prompt,
+      selectedModality: modality,
       generatedPost: '',
       generatedImages: [],
       logs: [],
       timestamp: new Date().toISOString(),
-      isLoading: true
+      isLoading: true,
     };
 
+    pendingGenerationRef.current = pendingGeneration;
     setCurrentGeneration(pendingGeneration);
-    router.push(`/dashboard?id=${generationId}`, undefined, { shallow: true });
+    router.push(`/dashboard?id=${generationId}`);
 
     try {
-      const response = await userQueriesAPI.generateContent(userPrompt, selectedModality, generateImage);
-      
-      if (response.success && response.content) {
-        let post_content = '';
-        let generated_images = [];
-        let logs = [];
-        
-        if (typeof response.content === 'object') {
-          post_content = response.content.post_content || response.content.content || '';
-          generated_images = response.content.generated_images || [];
-          logs = response.content.logs || [];
-          
-          // Debug: Confirm images are being parsed
-          if (generated_images.length > 0) {
-            console.log(`✅ Parsed ${generated_images.length} generated images`);
-          }
-        } else {
-          post_content = response.content;
-        }
-        
-        const completedGeneration = {
-          id: generationId,
-          userPrompt: userPrompt,
-          selectedModality: selectedModality,
-          generatedPost: post_content,
-          generatedImages: generated_images,
-          logs: logs,
-          timestamp: new Date().toISOString(),
-          isLoading: false
-        };
-
-        const updatedGenerations = [completedGeneration, ...generations].slice(0, 5);
-        setGenerations(updatedGenerations);
-        saveGenerationsToStorage(updatedGenerations);
-
-        // Track this generation as just created (has images in memory)
-        justCreatedGenerationId.current = generationId;
-
-        // Update current generation
-        setCurrentGeneration(completedGeneration);
-        
-        // Reset form
-        setUserPrompt("");
+      const response = await userQueriesAPI.generateContent(prompt, modality, generateImage);
+      if (!response.success || !response.content) {
+        throw new Error(response.message || 'The server returned an empty response.');
       }
-    } catch (error) {
-      console.error("Generation error:", error);
-      const errorMessage = error.response?.data?.detail || error.message || "An unexpected error occurred.";
-      setError(errorMessage);
-      setCurrentGeneration(null);
-      router.push('/dashboard', undefined, { shallow: true });
+
+      const { post, images, logs } = parseContentResponse(response.content);
+      const completedGeneration = {
+        ...pendingGeneration,
+        generatedPost: post,
+        logs,
+        timestamp: new Date().toISOString(),
+        isLoading: false,
+      };
+
+      imageCache.current[generationId] = images;
+      persist((list) => [completedGeneration, ...list.filter((g) => g.id !== generationId)]);
+
+      if (activeIdRef.current === generationId) {
+        setCurrentGeneration({ ...completedGeneration, generatedImages: images });
+      }
+      setUserPrompt('');
+    } catch (err) {
+      console.error('Generation error:', err);
+      setError(err.message || 'An unexpected error occurred.');
+      if (activeIdRef.current === generationId) {
+        setCurrentGeneration(null);
+        router.replace('/dashboard');
+      }
+    } finally {
+      pendingGenerationRef.current = null;
+      setProcessing(false);
+      clearSteps();
+    }
+  };
+
+  const handleFollowup = async () => {
+    const request = followupPrompt.trim();
+    if (!currentGeneration || !request || processing) return;
+
+    const base = currentGeneration;
+    setProcessing(true);
+    setIsFollowupRunning(true);
+    setFollowupError(null);
+    startSteps(FOLLOWUP_STEPS);
+
+    try {
+      const existingContent = {
+        post_content: base.generatedPost,
+        modality: base.selectedModality,
+        image_description: base.imageDescription || '',
+      };
+
+      const response = await userQueriesAPI.followupQuery(request, existingContent, base.selectedModality);
+      if (!response.success || !response.content) {
+        throw new Error(response.message || 'The server returned an empty response.');
+      }
+
+      const { post, images, logs } = parseContentResponse(response.content);
+      const allImages = [...(imageCache.current[base.id] || []), ...images];
+      imageCache.current[base.id] = allImages;
+
+      const updatedGeneration = {
+        ...base,
+        generatedPost: post || base.generatedPost,
+        logs: [...(base.logs || []), `\n=== FOLLOW-UP: ${request} ===`, ...logs],
+        timestamp: new Date().toISOString(),
+      };
+
+      persist((list) => list.map((g) => (g.id === base.id ? { ...updatedGeneration, generatedImages: [] } : g)));
+      if (activeIdRef.current === base.id) {
+        setCurrentGeneration({ ...updatedGeneration, generatedImages: allImages });
+      }
+      setFollowupPrompt('');
+    } catch (err) {
+      console.error('Follow-up error:', err);
+      setFollowupError(err.message || 'Could not update the content. Please try again.');
     } finally {
       setProcessing(false);
-      setIsInitialGeneration(false);
-      setProcessingSteps([]);
+      setIsFollowupRunning(false);
+      clearSteps();
     }
   };
 
   const handleDeleteGeneration = (generationId) => {
-    const updatedGenerations = generations.filter(g => g.id !== generationId);
-    setGenerations(updatedGenerations);
-    saveGenerationsToStorage(updatedGenerations);
-    
+    delete imageCache.current[generationId];
+    persist((list) => list.filter((g) => g.id !== generationId));
     if (generationId === currentGenerationId) {
-      setCurrentGeneration(null);
-      router.push('/dashboard', undefined, { shallow: true });
+      router.push('/dashboard');
     }
   };
 
   const handlePostChange = (e) => {
-    const newContent = e.target.value;
-    const updatedGeneration = { ...currentGeneration, generatedPost: newContent };
-    setCurrentGeneration(updatedGeneration);
-    
-    const updatedGenerations = generations.map(g => 
-      g.id === currentGeneration.id ? updatedGeneration : g
-    );
-    setGenerations(updatedGenerations);
-    saveGenerationsToStorage(updatedGenerations);
+    const updated = { ...currentGeneration, generatedPost: e.target.value };
+    setCurrentGeneration(updated);
+    persist((list) => list.map((g) => (g.id === updated.id ? { ...updated, generatedImages: [] } : g)));
   };
 
-  const handleFollowup = async () => {
-    if (!currentGeneration || !followupPrompt.trim()) return;
-    setProcessing(true);
-    simulateProcessingSteps(true);
-    
+  const handleCopy = async () => {
     try {
-      // Prepare existing content for the followup API
-      const existingContent = {
-        post_content: currentGeneration.generatedPost,
-        modality: currentGeneration.selectedModality,
-        image_description: currentGeneration.imageDescription || ""
-      };
-      
-      const response = await userQueriesAPI.followupQuery(
-        followupPrompt,
-        existingContent,
-        currentGeneration.selectedModality
-      );
-      
-      if (response.success && response.content) {
-        let post_content = '';
-        let generated_images = [];
-        let logs = [];
-        
-        if (typeof response.content === 'object') {
-          post_content = response.content.post_content || response.content.content || '';
-          generated_images = response.content.generated_images || [];
-          logs = response.content.logs || [];
-        } else {
-          post_content = response.content;
-        }
-        
-        const updatedGeneration = {
-          ...currentGeneration,
-          generatedPost: post_content,
-          generatedImages: generated_images,
-          logs: logs,
-          timestamp: new Date().toISOString()
-        };
-        
-        // Track this generation as just updated (has images in memory)
-        justCreatedGenerationId.current = currentGeneration.id;
-        
-        setCurrentGeneration(updatedGeneration);
-        
-        const updatedGenerations = generations.map(g => 
-          g.id === currentGeneration.id ? updatedGeneration : g
-        );
-        setGenerations(updatedGenerations);
-        saveGenerationsToStorage(updatedGenerations);
-        
-        // Clear the follow-up prompt
-        setFollowupPrompt("");
-      }
-    } catch (error) {
-      console.error('Follow-up error:', error);
-    } finally {
-      setProcessing(false);
-      setProcessingSteps([]);
+      await navigator.clipboard.writeText(currentGeneration.generatedPost || '');
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch (err) {
+      console.error('Copy failed:', err);
     }
   };
 
-  // Handle generation selection from the main content area (not sidebar)
-  const handleSelectGeneration = (generationId) => {
-    const generation = generations.find(g => g.id === generationId);
-    // Clear the "just created" flag when manually navigating
-    justCreatedGenerationId.current = null;
-    setCurrentGeneration(generation);
-    router.push(`/dashboard?id=${generationId}`, undefined, { shallow: true });
+  const downloadImage = (image, index) => {
+    const link = document.createElement('a');
+    link.href = `data:image/png;base64,${image.base64_data}`;
+    link.download = image.filename || `generated_image_${index + 1}.png`;
+    link.click();
   };
 
-  // Handle key press for user prompt
-  const handleUserPromptKeyPress = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !processing) {
+  const submitOnEnter = (handler) => (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      handleGeneratePost();
+      handler();
     }
   };
 
-  // Handle key press for follow-up prompt
-  const handleFollowupPromptKeyPress = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey && !processing) {
-      e.preventDefault();
-      handleFollowup();
-    }
-  };
+  // -------------------------------------------------------------------------
+  // Generation view
+  // -------------------------------------------------------------------------
+  if (currentGeneration) {
+    const platform = getPlatform(currentGeneration.selectedModality);
+    const charCount = (currentGeneration.generatedPost || '').length;
+    const overLimit = platform.charLimit && charCount > platform.charLimit;
+    const hasLogs = currentGeneration.logs && currentGeneration.logs.length > 0;
+    const images = currentGeneration.generatedImages || [];
 
-  return (
-    <div className="min-h-screen bg-white flex">
-      {/* Sidebar */}
-      <Sidebar currentPage="dashboard" />
-
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col">
-        {currentGeneration ? (
-          /* Generated Post View */
-          <div className="flex-1 flex flex-col">
-            {/* Header */}
-            <div className="p-6 border-b border-gray-100">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h1 className="text-2xl font-semibold text-gray-900">
-                    {currentGeneration.isLoading ? 'Creating Content...' : 'Content Created'}
-                  </h1>
-                </div>
-              </div>
+    return (
+      <AppShell currentPage="dashboard" activeGenerationId={currentGeneration.id}>
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-10">
+          {/* Header */}
+          <div className="mb-8">
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <PlatformBadge modality={currentGeneration.selectedModality} />
+              <span className="inline-flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" />
+                {formatDate(currentGeneration.timestamp)}
+              </span>
             </div>
+            <h1 className="text-xl font-semibold leading-snug tracking-tight text-slate-900 sm:text-2xl">
+              {currentGeneration.userPrompt}
+            </h1>
+          </div>
 
-            {/* Content */}
-            <div className="flex-1 overflow-auto p-6">
-              <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-5 gap-8">
-                {/* Left Column - Details */}
-                <div className="lg:col-span-2 space-y-6">
-                  <div>
-                    <h2 className="text-lg font-semibold mb-4">Details</h2>
-                    
-                    <div className="">
-                      <div>
-                        <textarea
-                          value={currentGeneration.userPrompt}
-                          readOnly
-                          className="w-full rounded-lg text-gray-700 resize-none focus:outline-none"
-                        />
-                      </div>
-
-                      <div className="flex items-center space-x-4">
-                        <div className="flex items-center">
-                          <span className="inline-flex items-center px-3 py-1 text-sm bg-blue-100 text-blue-800 rounded-full">
-                            {modalityOptions.find(m => m.id === currentGeneration.selectedModality)?.emoji}
-                            {modalityOptions.find(m => m.id === currentGeneration.selectedModality)?.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center">
-                          <label className="text-sm font-medium text-gray-700 mr-2">Created:</label>
-                          <span className="text-sm text-gray-600">
-                            {new Date(currentGeneration.timestamp).toLocaleString()}
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Spacer to push platform info to align with bottom of content */}
-                      <div className="flex-1"></div>
-                      <div className="space-y-4"></div>
-                      
-                      {/* Modify Content Section */}
-                      {!currentGeneration.isLoading && (
-                        <div className="mt-8">
-                          <div className="flex items-start gap-2">
-                            <textarea
-                              ref={followupPromptRef}
-                              value={followupPrompt}
-                              onChange={(e) => setFollowupPrompt(e.target.value)}
-                              onKeyPress={handleFollowupPromptKeyPress}
-                              placeholder="Ask me to modify this content..."
-                              className="flex-1 min-h-[48px] max-h-[120px] px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none text-sm"
-                              rows="1"
-                              disabled={processing}
-                            />
-                            <button
-                              onClick={handleFollowup}
-                              disabled={processing || !followupPrompt.trim()}
-                              className="h-12 px-4 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium text-sm whitespace-nowrap"
-                            >
-                              {processing ? (
-                                <div className="flex items-center">
-                                  <Loader className="animate-spin h-4 w-4 mr-2" />
-                                  Updating...
-                                </div>
-                              ) : (
-                                'Update'
-                              )}
-                            </button>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Inline Loading Indicators */}
-                      {processing && processingSteps.length > 0 && (
-                        <div className="border border-blue-200 rounded-lg p-4 bg-blue-50 mt-8">
-                          <div className="flex items-center gap-2 mb-3">
-                            <span className="text-sm font-medium text-blue-900">
-                              {isInitialGeneration ? 'Creating your content...' : 'Updating your content...'}
-                            </span>
-                          </div>
-                          <div className="space-y-2">
-                            {processingSteps.map((step, index) => (
-                              <div key={index} className="flex items-center gap-2">
-                                <div className="flex-shrink-0">
-                                  {step.completed ? (
-                                    <div className="w-4 h-4 bg-green-500 rounded-full flex items-center justify-center">
-                                      <svg className="w-2 h-2 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-                                      </svg>
-                                    </div>
-                                  ) : (
-                                    <div className="w-4 h-4 bg-blue-500 rounded-full flex items-center justify-center">
-                                      <div className="w-1.5 h-1.5 bg-white rounded-full animate-pulse"></div>
-                                    </div>
-                                  )}
-                                </div>
-                                <p className="text-xs text-blue-800">{step.text}</p>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  
-
-                  {/* Platform, Created, Logs, and Sources - positioned at bottom */}
-                  <div className="space-y-4">
-
-                    {/* Logs Dropdown */}
-                    {currentGeneration.logs && currentGeneration.logs.length > 0 && (
-                      <div>
-                        <button
-                          onClick={() => setLogsExpanded(!logsExpanded)}
-                          className="flex items-center justify-between w-full text-left text-sm font-medium text-gray-700 bg-gray-50 hover:bg-gray-100 p-3 rounded-lg transition-colors"
-                        >
-                          <span>Logs</span>
-                          {logsExpanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                        </button>
-                        {logsExpanded && (
-                          <div className="mt-2 p-3 bg-gray-50 rounded-lg max-h-60 overflow-y-auto">
-                            <pre className="text-xs text-gray-700 whitespace-pre-wrap">
-                              {Array.isArray(currentGeneration.logs) ? currentGeneration.logs.join('\n') : currentGeneration.logs}
-                            </pre>
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Sources Display */}
-                    {currentGeneration.logs && currentGeneration.logs.length > 0 && (
-                      <SourcesDisplay logs={currentGeneration.logs} />
-                    )}
-                  </div>
-                </div>
-
-                {/* Right Column - Generated Content */}
-                <div className="lg:col-span-3">
-                  <h2 className="text-lg font-semibold mb-4">Content</h2>
-                  
-                  {currentGeneration.isLoading ? (
-                    <div className="w-full min-h-[400px] border border-gray-200 rounded-lg p-4 bg-gray-50 flex items-center justify-center">
-                      <div className="text-center">
-                        <Loader className="animate-spin h-8 w-8 text-blue-500 mx-auto mb-4" />
-                        <p className="text-gray-600">Your content is being written...</p>
-                      </div>
-                    </div>
-                  ) : (
-                    <textarea
-                      ref={textareaRef}
-                      value={currentGeneration.generatedPost}
-                      onChange={handlePostChange}
-                      placeholder="Generated post content..."
-                      className="w-full min-h-[400px] p-4 resize-none focus:outline-none"
-                    />
-                  )}
-
-                  {/* Generated Images */}
-                  {currentGeneration.generatedImages && currentGeneration.generatedImages.length > 0 && (
-                    <div className="mt-6">
-                      <h3 className="text-lg font-semibold mb-4">Generated Images ({currentGeneration.generatedImages.length})</h3>
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {currentGeneration.generatedImages.map((image, index) => (
-                          <div 
-                            key={index} 
-                            className="relative group cursor-pointer"
-                            onClick={() => {
-                              const link = document.createElement('a');
-                              link.href = `data:image/png;base64,${image.base64_data}`;
-                              link.download = image.filename || `generated_image_${index + 1}.png`;
-                              link.click();
-                            }}
-                          >
-                            <img
-                              src={`data:image/png;base64,${image.base64_data}`}
-                              alt={`Generated image ${index + 1}`}
-                              className="w-full h-auto rounded-lg shadow-md hover:shadow-lg transition-shadow"
-                            />
-                            <div className="absolute inset-0 bg-black bg-opacity-0 group-hover:bg-opacity-20 transition-opacity rounded-lg flex items-center justify-center opacity-0 group-hover:opacity-100">
-                              <span className="text-white text-sm font-medium">Download</span>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+            {/* Draft */}
+            <section className="space-y-6 lg:col-span-2">
+              <div className="card overflow-hidden">
+                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
+                  <h2 className="text-sm font-semibold text-slate-900">Draft</h2>
+                  {!currentGeneration.isLoading && (
+                    <div className="flex items-center gap-3">
+                      <span className={`text-xs tabular-nums ${overLimit ? 'font-medium text-red-600' : 'text-slate-400'}`}>
+                        {charCount.toLocaleString()}
+                        {platform.charLimit ? ` / ${platform.charLimit.toLocaleString()}` : ''} characters
+                      </span>
+                      <button onClick={handleCopy} className="btn-ghost h-8 px-2.5 text-xs">
+                        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                        {copied ? 'Copied' : 'Copy'}
+                      </button>
                     </div>
                   )}
                 </div>
+
+                {currentGeneration.isLoading ? (
+                  <div className="px-6 py-8">
+                    <div className="mb-8 space-y-3">
+                      <div className="h-3 w-11/12 animate-pulse rounded bg-slate-100" />
+                      <div className="h-3 w-full animate-pulse rounded bg-slate-100" />
+                      <div className="h-3 w-4/5 animate-pulse rounded bg-slate-100" />
+                      <div className="h-3 w-2/3 animate-pulse rounded bg-slate-100" />
+                    </div>
+                    <div className="rounded-lg border border-slate-100 bg-slate-50/60 p-5">
+                      <p className="eyebrow mb-4">Audy is working</p>
+                      <ProgressSteps steps={processingSteps} />
+                      <p className="mt-4 text-xs text-slate-400">This usually takes one to two minutes.</p>
+                    </div>
+                  </div>
+                ) : (
+                  <textarea
+                    ref={editorRef}
+                    value={currentGeneration.generatedPost}
+                    onChange={handlePostChange}
+                    placeholder="Generated content..."
+                    className="block w-full resize-none border-0 px-6 py-5 text-[15px] leading-relaxed text-slate-800 focus:outline-none focus:ring-0"
+                  />
+                )}
               </div>
+
+              {images.length > 0 && (
+                <div className="card p-5">
+                  <h2 className="mb-4 text-sm font-semibold text-slate-900">
+                    Visuals <span className="font-normal text-slate-400">({images.length})</span>
+                  </h2>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {images.map((image, index) => (
+                      <div key={index} className="group relative overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+                        <img
+                          src={`data:image/png;base64,${image.base64_data}`}
+                          alt={`Generated visual ${index + 1}`}
+                          className="h-auto w-full"
+                        />
+                        <button
+                          onClick={() => downloadImage(image, index)}
+                          className="btn absolute right-3 top-3 h-8 bg-white/95 px-3 text-xs text-slate-800 opacity-0 shadow-card transition-opacity hover:bg-white group-hover:opacity-100"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                          Download
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* Side panel */}
+            <aside className="space-y-6">
+              {!currentGeneration.isLoading && (
+                <div className="card p-5">
+                  <div className="mb-3 flex items-center gap-2">
+                    <Wand2 className="h-4 w-4 text-brand-600" />
+                    <h2 className="text-sm font-semibold text-slate-900">Refine</h2>
+                  </div>
+                  <p className="mb-3 text-xs text-slate-500">
+                    Ask Audy to change tone, length, structure, or add a visual.
+                  </p>
+                  <textarea
+                    ref={followupPromptRef}
+                    value={followupPrompt}
+                    onChange={(e) => setFollowupPrompt(e.target.value)}
+                    onKeyDown={submitOnEnter(handleFollowup)}
+                    placeholder="e.g. Make it shorter and add a stronger hook"
+                    className="input min-h-[88px] resize-none"
+                    rows={3}
+                    disabled={processing}
+                  />
+                  <button
+                    onClick={handleFollowup}
+                    disabled={processing || !followupPrompt.trim()}
+                    className="btn-primary mt-3 w-full"
+                  >
+                    {isFollowupRunning ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        Updating…
+                      </>
+                    ) : (
+                      'Update draft'
+                    )}
+                  </button>
+
+                  {isFollowupRunning && processingSteps.length > 0 && (
+                    <div className="mt-4 border-t border-slate-100 pt-4">
+                      <ProgressSteps steps={processingSteps} />
+                    </div>
+                  )}
+
+                  {followupError && (
+                    <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-xs text-red-700">
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
+                      <span>{followupError}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {hasLogs && <SourcesDisplay logs={currentGeneration.logs} />}
+
+              {hasLogs && (
+                <div className="card overflow-hidden">
+                  <button
+                    onClick={() => setLogsExpanded(!logsExpanded)}
+                    className="flex w-full items-center justify-between px-5 py-3.5 text-left hover:bg-slate-50"
+                  >
+                    <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                      <Terminal className="h-4 w-4 text-slate-400" />
+                      Activity log
+                    </span>
+                    {logsExpanded ? (
+                      <ChevronDown className="h-4 w-4 text-slate-400" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-slate-400" />
+                    )}
+                  </button>
+                  {logsExpanded && (
+                    <div className="max-h-80 overflow-y-auto border-t border-slate-100 bg-slate-950 p-4">
+                      <pre className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300">
+                        {Array.isArray(currentGeneration.logs) ? currentGeneration.logs.join('\n') : currentGeneration.logs}
+                      </pre>
+                    </div>
+                  )}
+                </div>
+              )}
+            </aside>
+          </div>
+        </div>
+      </AppShell>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // Composer view
+  // -------------------------------------------------------------------------
+  return (
+    <AppShell currentPage="dashboard">
+      <div className="mx-auto max-w-3xl px-4 py-12 sm:px-8 lg:py-20">
+        <div className="mb-8">
+          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">What should we create today?</h1>
+          <p className="mt-2 text-slate-500">
+            Audy researches your company knowledge and the web, studies high-performing posts, and drafts content in
+            your brand&apos;s voice.
+          </p>
+        </div>
+
+        {error && (
+          <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+            <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+            <div>
+              <p className="font-medium">Something went wrong</p>
+              <p className="mt-0.5 text-red-700">{error}</p>
             </div>
           </div>
-        ) : (
-          /* New Generation View */
-          <div className="flex-1 flex flex-col items-center justify-center p-8">
-            <div className="max-w-2xl w-full">
-              <h1 className="text-4xl font-semibold text-gray-900 mb-2">Hi, I'm Audy.</h1>
-              <h2 className="text-2xl text-gray-600 mb-4">What should I work on?</h2>
-              
-              {/* Error Display */}
-              {error && (
-                <div className="text-red-200 rounded-lg relative mb-4" role="alert">
-                  <strong className="font-bold">Error: </strong>
-                  <span className="block sm:inline">{error}</span>
-                </div>
-              )}
+        )}
 
-              {/* Input */}
-              <div className="flex items-start gap-4 mb-6">
-                <div className="flex-1">
-                  <textarea
-                    ref={userPromptRef}
-                    value={userPrompt}
-                    onChange={(e) => setUserPrompt(e.target.value)}
-                    onKeyPress={handleUserPromptKeyPress}
-                    placeholder="e.g., Write a post about the future of AI in my industry..."
-                    className="w-full min-h-[48px] max-h-[200px] px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent resize-none overflow-y-auto"
-                    rows="1"
-                  />
-                </div>
-                <button
-                  onClick={handleGeneratePost}
-                  disabled={processing || !userPrompt.trim()}
-                  className="h-12 px-6 bg-blue-500 text-white rounded-lg hover:bg-blue-600 disabled:opacity-50 disabled:cursor-not-allowed transition-colors font-medium"
-                >
-                  {processing ? (
-                    <div className="flex items-center">
-                      <Loader className="animate-spin h-4 w-4 mr-2" />
-                      Working...
-                    </div>
-                  ) : (
-                    "Create"
-                  )}
-                </button>
+        <div className="card transition-shadow focus-within:border-brand-300 focus-within:shadow-elevated">
+          <textarea
+            ref={userPromptRef}
+            value={userPrompt}
+            onChange={(e) => setUserPrompt(e.target.value)}
+            onKeyDown={submitOnEnter(handleGeneratePost)}
+            placeholder="Describe the content you want, e.g. a post about the future of AI in our industry…"
+            className="block max-h-[320px] min-h-[120px] w-full resize-none overflow-y-auto rounded-t-xl border-0 px-5 pb-2 pt-5 text-[15px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-0"
+            rows={4}
+          />
+
+          <div className="flex flex-col gap-3 border-t border-slate-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Platform">
+                {PLATFORMS.map(({ id, label, icon: Icon }) => {
+                  const active = selectedModality === id;
+                  return (
+                    <button
+                      key={id}
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setSelectedModality(id)}
+                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all ${
+                        active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {label}
+                    </button>
+                  );
+                })}
               </div>
-
-              {/* Platform Selection */}
-              <div className="mb-6">
-                <div className="flex items-center gap-4 mb-2">
-                  <span className="text-sm font-medium text-gray-700">Platform:</span>
-                  <div className="flex gap-2">
-                    {modalityOptions.map((option) => (
-                      <button
-                        key={option.id}
-                        onClick={() => setSelectedModality(option.id)}
-                        className={`px-3 py-1.5 text-sm rounded-full transition-colors ${
-                          selectedModality === option.id
-                            ? 'bg-blue-500 text-white'
-                            : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                        }`}
-                      >
-                        <span className="mr-1">{option.emoji}</span>
-                        {option.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Image Generation Toggle */}
-              <div className="mb-8">
-                <div className="flex items-center gap-3">
-                  <button
-                    onClick={() => setGenerateImage(!generateImage)}
-                    className={`flex items-center gap-2 px-3 py-1.5 text-sm rounded-full transition-colors ${
-                      generateImage
-                        ? 'bg-green-500 text-white'
-                        : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
-                    }`}
-                  >
-                    <ImageIcon className="h-4 w-4" />
-                    Generate Image
-                  </button>
-                  <span className="text-xs text-gray-500">
-                    {generateImage ? 'Image will be generated' : 'Text only'}
+              <Switch
+                checked={generateImage}
+                onChange={setGenerateImage}
+                label={
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                    <ImageIcon className="h-3.5 w-3.5" />
+                    Include visual
                   </span>
-                </div>
-              </div>
+                }
+              />
+            </div>
 
-              {/* Recent Generations */}
-              {generations.length > 0 && (
-                <div className="mt-12">
-                  <h3 className="text-lg font-semibold text-gray-900 mb-4">Previous Content</h3>
-                  <div className="space-y-2">
-                    {generations.slice(0, 5).map((generation) => (
-                      <div
-                        key={generation.id}
-                        className="w-full p-3 bg-gray-50 hover:bg-gray-100 rounded-lg transition-colors cursor-pointer"
-                        onClick={() => handleSelectGeneration(generation.id)}
-                      >
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-2">
-                            <span className="text-lg">
-                              {modalityOptions.find(m => m.id === generation.selectedModality)?.emoji}
-                            </span>
-                            <span className="text-sm text-gray-700 truncate">
-                              {generation.userPrompt.substring(0, 60)}...
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <span className="text-xs text-gray-500">
-                              {new Date(generation.timestamp).toLocaleDateString()}
-                            </span>
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleDeleteGeneration(generation.id);
-                              }}
-                              className="p-1 text-gray-400 hover:text-red-500 transition-colors"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
+            <button
+              onClick={handleGeneratePost}
+              disabled={processing || !userPrompt.trim()}
+              className="btn-primary self-end sm:self-auto"
+            >
+              {processing ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Working…
+                </>
+              ) : (
+                <>
+                  Create
+                  <ArrowUp className="h-4 w-4" />
+                </>
               )}
+            </button>
+          </div>
+        </div>
+        <p className="mt-2 px-1 text-xs text-slate-400">
+          Press <kbd className="font-sans font-medium text-slate-500">Enter</kbd> to create,{' '}
+          <kbd className="font-sans font-medium text-slate-500">Shift + Enter</kbd> for a new line.
+        </p>
+
+        {!userPrompt && (
+          <div className="mt-8">
+            <p className="eyebrow mb-3">Try one of these</p>
+            <div className="flex flex-wrap gap-2">
+              {EXAMPLE_PROMPTS.map((example) => (
+                <button
+                  key={example}
+                  onClick={() => {
+                    setUserPrompt(example);
+                    userPromptRef.current?.focus();
+                  }}
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-left text-sm text-slate-600 shadow-sm transition-colors hover:border-slate-300 hover:text-slate-900"
+                >
+                  {example}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {generations.length > 0 && (
+          <div className="mt-14">
+            <p className="eyebrow mb-3">Recent content</p>
+            <div className="card divide-y divide-slate-100">
+              {generations.slice(0, 5).map((generation) => {
+                const platform = getPlatform(generation.selectedModality);
+                const Icon = platform.icon;
+                return (
+                  <div
+                    key={generation.id}
+                    onClick={() => router.push(`/dashboard?id=${generation.id}`)}
+                    className="group flex cursor-pointer items-center gap-4 px-4 py-3.5 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-slate-50"
+                  >
+                    <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white">
+                      <Icon className="h-4 w-4 text-slate-500" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-900">{generation.userPrompt}</p>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {platform.label} · {formatDate(generation.timestamp)}
+                      </p>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteGeneration(generation.id);
+                      }}
+                      className="btn-icon opacity-0 hover:text-red-600 group-hover:opacity-100"
+                      title="Delete"
+                      aria-label="Delete"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
       </div>
-
-      {/* PDF Uploader */}
-      <PDFUploader 
-        isOpen={showPDFUploader} 
-        onClose={() => setShowPDFUploader(false)} 
-      />
-    </div>
+    </AppShell>
   );
 }
 
-// Loading component for Suspense fallback
 function DashboardLoading() {
   return (
-    <div className="min-h-screen bg-white flex items-center justify-center">
-      <div className="flex items-center">
-        <Loader className="animate-spin h-8 w-8 text-blue-500 mr-4" />
-        <div>
-          <h3 className="text-lg font-semibold">Loading Dashboard...</h3>
-          <p className="text-gray-600">Please wait while we prepare your content.</p>
-        </div>
-      </div>
+    <div className="flex min-h-screen items-center justify-center bg-slate-50">
+      <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
     </div>
   );
 }
 
-// Main component wrapped in Suspense
 export default function DashboardPage() {
   return (
     <Suspense fallback={<DashboardLoading />}>
       <DashboardContent />
     </Suspense>
   );
-} 
+}

@@ -21,8 +21,6 @@ const getApiBaseUrl = () => {
 
 const API_BASE_URL = getApiBaseUrl();
 
-
-
 // Create axios instance with base configuration
 const apiClient = axios.create({
   baseURL: API_BASE_URL,
@@ -39,8 +37,6 @@ apiClient.interceptors.request.use(
     if (process.env.NODE_ENV === 'production' && config.baseURL?.includes('api-not-configured.placeholder')) {
       throw new Error('NEXT_PUBLIC_API_URL environment variable is required in production. Please set it in your Vercel deployment settings.');
     }
-    
-    console.log(`Making ${config.method?.toUpperCase()} request to: ${config.url}`);
     return config;
   },
   (error) => {
@@ -73,6 +69,14 @@ apiClient.interceptors.response.use(
   }
 );
 
+// FastAPI returns errors as { detail: string | [{ msg }] }.
+const getErrorMessage = (error, fallback) => {
+  const detail = error.response?.data?.detail;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg;
+  return error.response?.data?.message || error.message || fallback;
+};
+
 // User Queries API endpoints
 export const userQueriesAPI = {
   /**
@@ -96,16 +100,10 @@ export const userQueriesAPI = {
         generate_image: generateImage,
         tenant_id: tenantId
       });
-      
-      console.log("Generation response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("Content generation failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to generate content'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to generate content'));
     }
   },
 
@@ -130,16 +128,10 @@ export const userQueriesAPI = {
         modality: modality,
         tenant_id: tenantId
       });
-      
-      console.log("Follow-up response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("Follow-up query failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to process follow-up query'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to process follow-up query'));
     }
   },
 
@@ -152,11 +144,7 @@ export const userQueriesAPI = {
       return response.data;
     } catch (error) {
       console.error("Status check failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to check service status'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to check service status'));
     }
   }
 };
@@ -190,8 +178,8 @@ export const uploadsAPI = {
         headers: {
           'Content-Type': 'multipart/form-data',
         },
-        // Longer timeout for file uploads
-        timeout: 60000, // 60 seconds
+        // Server-side processing (text extraction + embeddings) can take a while for batches
+        timeout: 300000, // 300 seconds
         onUploadProgress: (progressEvent) => {
           if (progressCallback && progressEvent.total) {
             const percentCompleted = Math.round((progressEvent.loaded * 100) / progressEvent.total);
@@ -199,16 +187,10 @@ export const uploadsAPI = {
           }
         },
       });
-      
-      console.log("Upload response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("File upload failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to upload files'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to upload files'));
     }
   },
 
@@ -222,11 +204,7 @@ export const uploadsAPI = {
       return response.data;
     } catch (error) {
       console.error("Health check failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to check service health'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to check service health'));
     }
   }
 };
@@ -246,16 +224,10 @@ export const companyDataAPI = {
       
       console.log("Fetching company data...");
       const response = await apiClient.get(`/api/company_data/data?tenant_id=${tenantId}`);
-      
-      console.log("Company data response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("Company data fetch failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to fetch company data'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to fetch company data'));
     }
   },
 
@@ -272,16 +244,10 @@ export const companyDataAPI = {
       
       console.log("Updating company data...");
       const response = await apiClient.post(`/api/company_data/data?tenant_id=${tenantId}`, data);
-      
-      console.log("Company data update response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("Company data update failed:", error);
-      throw new Error(
-        error.response?.data?.message || 
-        error.message || 
-        'Failed to update company data'
-      );
+      throw new Error(getErrorMessage(error, 'Failed to update company data'));
     }
   }
 };
@@ -297,29 +263,10 @@ export const authAPI = {
       const response = await apiClient.post('/auth/signin', {
         tenant_id: tenantId
       });
-      
-      console.log("Signin response received:", response.data);
       return response.data;
     } catch (error) {
       console.error("Signin failed:", error);
       // Re-throw with original error structure for proper error handling
-      throw error;
-    }
-  },
-
-  /**
-   * Validate tenant ID
-   */
-  async validateTenant(tenantId) {
-    try {
-      const response = await apiClient.get('/auth/validate', {
-        params: {
-          tenant_id: tenantId
-        }
-      });
-      return response.data;
-    } catch (error) {
-      console.error("Tenant validation failed:", error);
       throw error;
     }
   }

@@ -78,7 +78,7 @@ async def route_followup_query(
         Follow-up request: {followup_query}
 
         Current content:
-        Post: {existing_content.get('post_content', '')[:400]}
+        Post: {existing_content.get('post_content', '')[:20000]}
         Images: {len(existing_content.get('generated_images', []))} attached
         Platform: {modality}
         """)
@@ -115,7 +115,11 @@ async def route_followup_query(
     # Parse / assemble return payload
     # ----------------------------------------------------------------------
     try:
-        result_obj = json.loads(final_response.content)
+        raw = (final_response.content or "").strip()
+        if raw.startswith("```"):
+            # Strip markdown code fences the model sometimes wraps JSON in
+            raw = raw.strip("`").removeprefix("json").strip()
+        result_obj = json.loads(raw)
         post_content = result_obj.get("post_content", existing_content.get("post_content", ""))
     except Exception:
         # Model didn't output strict JSON – fallback to raw content string

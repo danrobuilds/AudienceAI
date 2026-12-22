@@ -1,142 +1,168 @@
-import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { Plus, LogOut, Building, Home } from 'lucide-react';
-import { clearTenantId } from '../services/auth';
+'use client';
 
-const Sidebar = ({ currentPage = 'dashboard' }) => {
+import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Plus, LogOut, Building2, Sparkles, Menu, X } from 'lucide-react';
+import { clearTenantId, getTenantId } from '../services/auth';
+import { loadGenerations, clearGenerations, GENERATIONS_EVENT } from '../lib/generations';
+import { getPlatform } from '../lib/platforms';
+import Logo from './Logo';
+
+const NAV_ITEMS = [
+  { id: 'dashboard', label: 'Create', href: '/dashboard', icon: Sparkles },
+  { id: 'company-data', label: 'Company knowledge', href: '/dashboard/company-data', icon: Building2 },
+];
+
+function SidebarContent({ currentPage, activeGenerationId, onNavigate }) {
   const router = useRouter();
   const [generations, setGenerations] = useState([]);
-  const [currentGenerationId, setCurrentGenerationId] = useState(null);
+  const [tenantId, setTenantIdState] = useState(null);
 
-  // Modality options for sidebar
-  const modalityOptions = [
-    { id: 'linkedin', label: 'LinkedIn', emoji: '💼' },
-    { id: 'blog', label: 'Blog', emoji: '📝' },
-    { id: 'twitter', label: 'Twitter', emoji: '🐦' },
-    { id: 'instagram', label: 'Instagram', emoji: '📸' },
-  ];
-
-  // Load generations from localStorage
   useEffect(() => {
-    const savedGenerations = localStorage.getItem('audienceai_generations');
-    if (savedGenerations) {
-      try {
-        const parsedGenerations = JSON.parse(savedGenerations);
-        setGenerations(parsedGenerations);
-      } catch (error) {
-        console.error('Error loading generations:', error);
-      }
-    }
-
-    // Get current generation ID from URL
-    const urlParams = new URLSearchParams(window.location.search);
-    const generationId = urlParams.get('id');
-    if (generationId) {
-      setCurrentGenerationId(generationId);
-    }
+    const refresh = () => setGenerations(loadGenerations());
+    refresh();
+    setTenantIdState(getTenantId());
+    window.addEventListener(GENERATIONS_EVENT, refresh);
+    window.addEventListener('storage', refresh);
+    return () => {
+      window.removeEventListener(GENERATIONS_EVENT, refresh);
+      window.removeEventListener('storage', refresh);
+    };
   }, []);
 
-  const handleNavigate = (page) => {
-    if (page === 'dashboard') {
-      router.push('/dashboard');
-    } else if (page === 'company-data') {
-      router.push('/dashboard/company-data');
-    }
-  };
-
-  const handleNewGeneration = () => {
-    router.push('/dashboard');
-  };
-
-  const handleSelectGeneration = (generationId) => {
-    router.push(`/dashboard?id=${generationId}`);
+  const go = (href) => {
+    onNavigate?.();
+    router.push(href);
   };
 
   const handleSignOut = () => {
     clearTenantId();
-    localStorage.removeItem('audienceai_generations');
+    clearGenerations();
     router.push('/signin');
   };
 
   return (
-    <div className="w-20 flex flex-col items-center py-4 space-y-3 border-r border-gray-100">
-      {/* Navigation Options */}
-      <div className="flex flex-col space-y-2">
-        {/* Company Data */}
-        <button
-          onClick={() => handleNavigate('company-data')}
-          className={`w-16 h-16 rounded-lg flex items-center justify-center transition-colors shadow-sm ${
-            currentPage === 'company-data'
-              ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
-              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-          }`}
-          title="Company Data"
-        >
-          <Building className="h-6 w-6" />
-        </button>
+    <div className="flex h-full flex-col">
+      <div className="flex h-16 items-center px-5">
+        <Link href="/dashboard" onClick={onNavigate}>
+          <Logo />
+        </Link>
+      </div>
 
-        {/* Dashboard */}
-        <button
-          onClick={() => handleNavigate('dashboard')}
-          className={`w-16 h-16 rounded-lg flex items-center justify-center transition-colors shadow-sm ${
-            currentPage === 'dashboard'
-              ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
-              : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-          }`}
-          title="Content Dashboard"
-        >
-          <Home className="h-6 w-6" />
+      <div className="px-3">
+        <button onClick={() => go('/dashboard')} className="btn-primary w-full">
+          <Plus className="h-4 w-4" />
+          New content
         </button>
       </div>
 
-      {/* Separator */}
-      <div className="w-12 h-px bg-gray-200 my-2"></div>
+      <nav className="mt-6 space-y-0.5 px-3">
+        {NAV_ITEMS.map(({ id, label, href, icon: Icon }) => {
+          const active = currentPage === id && !(id === 'dashboard' && activeGenerationId);
+          return (
+            <button
+              key={id}
+              onClick={() => go(href)}
+              className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                active
+                  ? 'bg-white text-slate-900 shadow-card ring-1 ring-slate-200'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+              }`}
+            >
+              <Icon className={`h-4 w-4 ${active ? 'text-brand-600' : 'text-slate-400'}`} />
+              {label}
+            </button>
+          );
+        })}
+      </nav>
 
-      {/* New Generation Button */}
-      <button
-        onClick={handleNewGeneration}
-        className="w-16 h-16 bg-blue-500 text-white rounded-lg flex items-center justify-center hover:bg-blue-600 transition-colors shadow-md"
-        title="New Generation"
-      >
-        <Plus className="h-6 w-6" />
-      </button>
-      
-      {/* Generation History */}
-      <div className="flex flex-col space-y-2 max-h-[calc(100vh-400px)] overflow-y-auto">
-        {generations.slice(0, 10).map((generation) => (
-          <button
-            key={generation.id}
-            onClick={() => handleSelectGeneration(generation.id)}
-            className={`w-16 h-16 rounded-lg flex flex-col items-center justify-center p-1 transition-colors shadow-sm ${
-              generation.id === currentGenerationId
-                ? 'bg-blue-100 text-blue-700 border-2 border-blue-300'
-                : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-            }`}
-            title={generation.userPrompt}
-          >
-            <span className="text-lg mb-1">
-              {modalityOptions.find(m => m.id === generation.selectedModality)?.emoji}
-            </span>
-            <span className="text-[10px] text-center leading-tight w-full px-1 overflow-hidden">
-              {generation.userPrompt.split(' ').slice(0, 2).join(' ')}
-              {generation.userPrompt.split(' ').length > 2 && '...'}
-            </span>
+      <div className="mt-8 flex min-h-0 flex-1 flex-col">
+        <p className="eyebrow px-6">Recent</p>
+        <div className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
+          {generations.length === 0 ? (
+            <p className="px-3 py-2 text-sm text-slate-400">Nothing yet. Your content will appear here.</p>
+          ) : (
+            generations.map((generation) => {
+              const platform = getPlatform(generation.selectedModality);
+              const Icon = platform.icon;
+              const active = generation.id === activeGenerationId;
+              return (
+                <button
+                  key={generation.id}
+                  onClick={() => go(`/dashboard?id=${generation.id}`)}
+                  title={generation.userPrompt}
+                  className={`group flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-card ring-1 ring-slate-200'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                  }`}
+                >
+                  <Icon className={`h-3.5 w-3.5 flex-shrink-0 ${active ? 'text-brand-600' : 'text-slate-400'}`} />
+                  <span className="truncate">{generation.userPrompt}</span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      <div className="border-t border-slate-200 p-3">
+        <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-slate-900">Workspace</p>
+            <p className="truncate font-mono text-[11px] text-slate-500">
+              {tenantId ? `${tenantId.slice(0, 8)}…${tenantId.slice(-4)}` : '-'}
+            </p>
+          </div>
+          <button onClick={handleSignOut} className="btn-icon" title="Sign out" aria-label="Sign out">
+            <LogOut className="h-4 w-4" />
           </button>
-        ))}
-      </div>
-
-      {/* Sign Out Button */}
-      <div className="mt-auto">
-        <button
-          onClick={handleSignOut}
-          className="w-16 h-16 bg-red-100 text-red-600 rounded-lg flex items-center justify-center hover:bg-red-200 transition-colors shadow-sm"
-          title="Sign Out"
-        >
-          <LogOut className="h-5 w-5" />
-        </button>
+        </div>
       </div>
     </div>
   );
-};
+}
 
-export default Sidebar; 
+// Application shell: persistent sidebar on desktop, slide-over drawer on mobile.
+export default function AppShell({ currentPage = 'dashboard', activeGenerationId = null, children }) {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  return (
+    <div className="flex min-h-screen bg-slate-50">
+      <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-slate-200 bg-slate-50 md:block">
+        <SidebarContent currentPage={currentPage} activeGenerationId={activeGenerationId} />
+      </aside>
+
+      {mobileOpen && (
+        <div className="fixed inset-0 z-40 md:hidden">
+          <div className="absolute inset-0 bg-slate-900/40" onClick={() => setMobileOpen(false)} />
+          <aside className="absolute inset-y-0 left-0 w-72 border-r border-slate-200 bg-slate-50 shadow-elevated">
+            <button
+              onClick={() => setMobileOpen(false)}
+              className="btn-icon absolute right-3 top-4"
+              aria-label="Close menu"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <SidebarContent
+              currentPage={currentPage}
+              activeGenerationId={activeGenerationId}
+              onNavigate={() => setMobileOpen(false)}
+            />
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-w-0 flex-1 flex-col md:pl-64">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-slate-200 bg-white/90 px-4 backdrop-blur md:hidden">
+          <button onClick={() => setMobileOpen(true)} className="btn-icon" aria-label="Open menu">
+            <Menu className="h-5 w-5" />
+          </button>
+          <Logo />
+        </header>
+        <main className="flex-1">{children}</main>
+      </div>
+    </div>
+  );
+}

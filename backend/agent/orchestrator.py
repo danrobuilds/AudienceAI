@@ -25,7 +25,7 @@ async def generate_post_for_prompt(user_prompt_text: str, async_log_callback: ca
     try:
         # Initialize the LLM
         llm = initialize_llm()
-        await _log("GPT-4o LLM initialized successfully with Responses API")
+        await _log("LLM initialized successfully")
         
         # Fetch company context once for both agents
         await _log("Fetching company context...")

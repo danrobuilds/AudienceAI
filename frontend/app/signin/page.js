@@ -1,10 +1,12 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { User, Lock, LogIn, AlertCircle, Loader } from 'lucide-react';
-import { getTenantId, setTenantId, isAuthenticated, isValidUUID, refreshAuthTimestamp } from '../services/auth';
+import { KeyRound, AlertCircle, Loader2, ArrowLeft, ArrowRight } from 'lucide-react';
+import { setTenantId, isAuthenticated, isValidUUID, refreshAuthTimestamp } from '../services/auth';
 import { authAPI } from '../services/api';
+import Logo from '../components/Logo';
 
 export default function SignInPage() {
   const router = useRouter();
@@ -13,65 +15,46 @@ export default function SignInPage() {
   const [error, setError] = useState('');
   const [checkingAuth, setCheckingAuth] = useState(true);
 
-  // Check if user is already authenticated on page load
   useEffect(() => {
-    const checkExistingAuth = () => {
-      if (isAuthenticated()) {
-        // User is already authenticated, redirect to dashboard
-        refreshAuthTimestamp();
-        router.push('/dashboard');
-        return;
-      }
-      setCheckingAuth(false);
-    };
-
-    checkExistingAuth();
+    if (isAuthenticated()) {
+      refreshAuthTimestamp();
+      router.replace('/dashboard');
+      return;
+    }
+    setCheckingAuth(false);
   }, [router]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    
-    if (!tenantId.trim()) {
-      setError('Please enter your tenant ID');
+    const value = tenantId.trim();
+
+    if (!value) {
+      setError('Please enter your tenant ID.');
       return;
     }
-
-    if (!isValidUUID(tenantId.trim())) {
-      setError('Please enter a valid UUID format');
+    if (!isValidUUID(value)) {
+      setError('That doesn’t look like a valid tenant ID. It should be a UUID.');
       return;
     }
 
     setIsSigningIn(true);
-    
     try {
-      // Call the backend signin endpoint to validate tenant ID
-      const data = await authAPI.signin(tenantId.trim());
-
-      // If successful, store tenant_id in sessionStorage and redirect
+      const data = await authAPI.signin(value);
       if (data.success) {
-        setTenantId(tenantId.trim());
+        setTenantId(value);
         router.push('/dashboard');
       } else {
         setError('Authentication failed. Please try again.');
       }
-    } catch (error) {
-      console.error('Sign in error:', error);
-      
-      // Handle different error status codes from axios
-      if (error.response) {
-        const status = error.response.status;
-        const errorData = error.response.data;
-        
-        if (status === 401) {
-          setError('Invalid tenant ID. Please check your credentials.');
-        } else if (status === 400) {
-          setError('Invalid tenant ID format. Please enter a valid UUID.');
-        } else {
-          setError(errorData?.detail || 'Authentication failed. Please try again.');
-        }
-      } else if (error.request) {
-        setError('Network error. Please check your connection and try again.');
+    } catch (err) {
+      if (err.response) {
+        const { status, data } = err.response;
+        if (status === 401) setError('We couldn’t find a workspace with that tenant ID.');
+        else if (status === 400 || status === 422) setError('That doesn’t look like a valid tenant ID.');
+        else setError(data?.detail || 'Authentication failed. Please try again.');
+      } else if (err.request) {
+        setError('Can’t reach the server. Check your connection and try again.');
       } else {
         setError('An unexpected error occurred. Please try again.');
       }
@@ -80,91 +63,92 @@ export default function SignInPage() {
     }
   };
 
-  // Show loading while checking existing authentication
   if (checkingAuth) {
     return (
-      <div className="min-h-screen bg-white flex items-center justify-center">
-        <div className="flex items-center">
-          <Loader className="animate-spin h-8 w-8 text-blue-500 mr-4" />
-          <span className="text-gray-600">Loading...</span>
-        </div>
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <Loader2 className="h-6 w-6 animate-spin text-brand-600" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-white flex items-center justify-center p-8">
-      <div className="max-w-md w-full">
-        {/* Logo/Header */}
-        <div className="text-center mb-8">
-          <div className="w-16 h-16 bg-blue-500 rounded-lg flex items-center justify-center mx-auto mb-4">
-            <User className="h-8 w-8 text-white" />
-          </div>
-          <h1 className="text-3xl font-semibold text-gray-900 mb-2">Welcome to AudienceAI</h1>
-          <p className="text-gray-600">Enter your tenant ID to access your workspace</p>
-        </div>
+    <div className="relative flex min-h-screen flex-col bg-slate-50">
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-x-0 top-0 h-80 bg-gradient-to-b from-brand-50 to-transparent"
+      />
 
-        {/* Sign In Form */}
-        <form onSubmit={handleSubmit} className="space-y-6">
-          <div>
-            <label htmlFor="tenantId" className="block text-sm font-medium text-gray-700 mb-2">
+      <header className="relative mx-auto flex w-full max-w-6xl items-center justify-between px-6 py-6">
+        <Link href="/">
+          <Logo />
+        </Link>
+        <Link href="/" className="btn-ghost">
+          <ArrowLeft className="h-4 w-4" />
+          Back to home
+        </Link>
+      </header>
+
+      <main className="relative flex flex-1 items-center justify-center px-6 pb-24">
+        <div className="w-full max-w-sm">
+          <div className="mb-8 text-center">
+            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Sign in to your workspace</h1>
+            <p className="mt-2 text-sm text-slate-500">Enter the tenant ID provided by your administrator.</p>
+          </div>
+
+          <form onSubmit={handleSubmit} className="card p-6" noValidate>
+            <label htmlFor="tenantId" className="label">
               Tenant ID
             </label>
             <div className="relative">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="h-5 w-5 text-gray-400" />
-              </div>
+              <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
                 id="tenantId"
+                autoComplete="off"
+                autoFocus
+                spellCheck={false}
                 value={tenantId}
                 onChange={(e) => {
                   setTenantIdState(e.target.value);
-                  if (error) setError(''); // Clear error when user types
+                  if (error) setError('');
                 }}
-                placeholder="Enter your tenant ID"
-                className={`w-full pl-10 pr-4 py-3 border rounded-lg focus:outline-none focus:ring-2 focus:border-transparent ${
-                  error 
-                    ? 'border-red-300 focus:ring-red-500' 
-                    : 'border-gray-300 focus:ring-blue-500'
+                placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+                className={`input pl-10 font-mono text-[13px] ${
+                  error ? 'border-red-300 focus:border-red-500 focus:ring-red-500/10' : ''
                 }`}
                 disabled={isSigningIn}
+                aria-invalid={!!error}
+                aria-describedby={error ? 'tenant-error' : undefined}
               />
             </div>
+
             {error && (
-              <div className="mt-2 flex items-center text-sm text-red-600">
-                <AlertCircle className="h-4 w-4 mr-1 flex-shrink-0" />
-                <span>{error}</span>
-              </div>
+              <p id="tenant-error" className="mt-2 flex items-start gap-1.5 text-sm text-red-600">
+                <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
+                {error}
+              </p>
             )}
-          </div>
 
-          <button
-            type="submit"
-            disabled={isSigningIn || !tenantId.trim()}
-            className="w-full flex items-center justify-center py-3 px-4 border border-transparent rounded-lg shadow-sm text-sm font-medium text-white bg-blue-600 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-          >
-            {isSigningIn ? (
-              <>
-                <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-white mr-2"></div>
-                Signing In...
-              </>
-            ) : (
-              <>
-                <LogIn className="h-4 w-4 mr-2" />
-                Sign In
-              </>
-            )}
-          </button>
-        </form>
+            <button type="submit" disabled={isSigningIn || !tenantId.trim()} className="btn-primary mt-5 w-full">
+              {isSigningIn ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Signing in…
+                </>
+              ) : (
+                <>
+                  Continue
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          </form>
 
-        {/* Footer */}
-        <div className="mt-8 text-center">
-          <p className="text-xs text-gray-500">
-            Need help? Contact your administrator for your tenant ID.
+          <p className="mt-6 text-center text-xs text-slate-500">
+            Don&apos;t have a tenant ID? Contact your administrator.
           </p>
         </div>
-      </div>
+      </main>
     </div>
   );
-} 
+}
