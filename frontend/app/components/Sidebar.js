@@ -78,7 +78,10 @@ function SidebarContent({ currentPage, activeGenerationId, onNavigate }) {
       </nav>
 
       <div className="mt-8 flex min-h-0 flex-1 flex-col">
-        <p className="eyebrow px-6">Recent</p>
+        <div className="flex items-center justify-between px-6">
+          <p className="eyebrow">Recent</p>
+          {generations.length > 0 && <span className="text-[11px] tabular-nums text-slate-400">{generations.length}</span>}
+        </div>
         <div className="mt-2 flex-1 space-y-0.5 overflow-y-auto px-3 pb-4">
           {generations.length === 0 ? (
             <p className="px-3 py-2 text-sm text-slate-400">Nothing yet. Your content will appear here.</p>
@@ -108,8 +111,11 @@ function SidebarContent({ currentPage, activeGenerationId, onNavigate }) {
       </div>
 
       <div className="border-t border-slate-200 p-3">
-        <div className="flex items-center justify-between gap-2 rounded-lg px-3 py-2">
-          <div className="min-w-0">
+        <div className="flex items-center gap-3 rounded-lg px-2 py-2">
+          <div className="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-lg bg-slate-900 text-xs font-semibold text-white">
+            {tenantId ? tenantId.slice(0, 1).toUpperCase() : 'W'}
+          </div>
+          <div className="min-w-0 flex-1">
             <p className="text-xs font-medium text-slate-900">Workspace</p>
             <p className="truncate font-mono text-[11px] text-slate-500">
               {tenantId ? `${tenantId.slice(0, 8)}…${tenantId.slice(-4)}` : '-'}

@@ -17,9 +17,14 @@ import {
   Terminal,
   CheckCircle2,
   Clock,
+  ArrowLeft,
+  Eye,
+  Pencil,
+  X,
 } from 'lucide-react';
 import { userQueriesAPI } from '../services/api';
 import SourcesDisplay from '../components/SourcesDisplay';
+import PostPreview from '../components/PostPreview';
 import AppShell from '../components/Sidebar';
 import { PLATFORMS, getPlatform } from '../lib/platforms';
 import { loadGenerations, saveGenerations } from '../lib/generations';
@@ -42,6 +47,8 @@ const EXAMPLE_PROMPTS = [
   'Share three lessons our team learned this quarter',
   'Write a thought-leadership post on where our industry is heading',
 ];
+
+const REFINE_SUGGESTIONS = ['Make it shorter', 'Stronger hook', 'More casual tone', 'Add a visual'];
 
 const STEP_INTERVAL_MS = 10000;
 
@@ -152,6 +159,7 @@ function DashboardContent() {
   const [processingSteps, setProcessingSteps] = useState([]);
   const [isFollowupRunning, setIsFollowupRunning] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [view, setView] = useState('preview');
 
   const editorRef = useRef(null);
   const userPromptRef = useRef(null);
@@ -188,6 +196,7 @@ function DashboardContent() {
     setGenerations(saved);
     setFollowupError(null);
     setLogsExpanded(false);
+    setView('preview');
 
     if (!currentGenerationId) {
       setCurrentGeneration(null);
@@ -211,7 +220,10 @@ function DashboardContent() {
     el.style.height = Math.max(el.scrollHeight, min) + 'px';
   };
 
-  useEffect(() => autoResize(editorRef.current, 320), [currentGeneration?.generatedPost, currentGeneration?.isLoading]);
+  useEffect(
+    () => autoResize(editorRef.current, 320),
+    [currentGeneration?.generatedPost, currentGeneration?.isLoading, view]
+  );
   useEffect(() => autoResize(userPromptRef.current, 120), [userPrompt]);
   useEffect(() => autoResize(followupPromptRef.current, 88), [followupPrompt]);
 
@@ -334,6 +346,7 @@ function DashboardContent() {
   };
 
   const handleDeleteGeneration = (generationId) => {
+    if (!window.confirm('Delete this content? This cannot be undone.')) return;
     delete imageCache.current[generationId];
     persist((list) => list.filter((g) => g.id !== generationId));
     if (generationId === currentGenerationId) {
@@ -378,14 +391,40 @@ function DashboardContent() {
     const platform = getPlatform(currentGeneration.selectedModality);
     const charCount = (currentGeneration.generatedPost || '').length;
     const overLimit = platform.charLimit && charCount > platform.charLimit;
+    const usage = platform.charLimit ? Math.min(100, (charCount / platform.charLimit) * 100) : 0;
     const hasLogs = currentGeneration.logs && currentGeneration.logs.length > 0;
     const images = currentGeneration.generatedImages || [];
+    const isLoading = currentGeneration.isLoading;
 
     return (
       <AppShell currentPage="dashboard" activeGenerationId={currentGeneration.id}>
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-10">
+        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-8">
+          {/* Toolbar */}
+          <div className="mb-6 flex items-center justify-between gap-3">
+            <button onClick={() => router.push('/dashboard')} className="btn-ghost -ml-3">
+              <ArrowLeft className="h-4 w-4" />
+              New content
+            </button>
+            {!isLoading && (
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => handleDeleteGeneration(currentGeneration.id)}
+                  className="btn-icon h-9 w-9 hover:text-red-600"
+                  title="Delete"
+                  aria-label="Delete"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+                <button onClick={handleCopy} className="btn-secondary h-9">
+                  {copied ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                  {copied ? 'Copied' : 'Copy text'}
+                </button>
+              </div>
+            )}
+          </div>
+
           {/* Header */}
-          <div className="mb-8">
+          <header className="mb-8 max-w-3xl">
             <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
               <PlatformBadge modality={currentGeneration.selectedModality} />
               <span className="inline-flex items-center gap-1">
@@ -396,29 +435,45 @@ function DashboardContent() {
             <h1 className="text-xl font-semibold leading-snug tracking-tight text-slate-900 sm:text-2xl">
               {currentGeneration.userPrompt}
             </h1>
-          </div>
+          </header>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
             {/* Draft */}
-            <section className="space-y-6 lg:col-span-2">
+            <section className="min-w-0 space-y-6">
               <div className="card overflow-hidden">
-                <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-                  <h2 className="text-sm font-semibold text-slate-900">Draft</h2>
-                  {!currentGeneration.isLoading && (
-                    <div className="flex items-center gap-3">
-                      <span className={`text-xs tabular-nums ${overLimit ? 'font-medium text-red-600' : 'text-slate-400'}`}>
-                        {charCount.toLocaleString()}
-                        {platform.charLimit ? ` / ${platform.charLimit.toLocaleString()}` : ''} characters
-                      </span>
-                      <button onClick={handleCopy} className="btn-ghost h-8 px-2.5 text-xs">
-                        {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                        {copied ? 'Copied' : 'Copy'}
-                      </button>
+                <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-4 py-2.5">
+                  {isLoading ? (
+                    <h2 className="px-1 text-sm font-semibold text-slate-900">Draft</h2>
+                  ) : (
+                    <div className="inline-flex rounded-lg bg-slate-100 p-0.5" role="tablist" aria-label="Draft view">
+                      {[
+                        { id: 'preview', label: 'Preview', icon: Eye },
+                        { id: 'edit', label: 'Edit', icon: Pencil },
+                      ].map(({ id, label, icon: Icon }) => (
+                        <button
+                          key={id}
+                          role="tab"
+                          aria-selected={view === id}
+                          onClick={() => setView(id)}
+                          className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-all ${
+                            view === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
+                          }`}
+                        >
+                          <Icon className="h-3.5 w-3.5" />
+                          {label}
+                        </button>
+                      ))}
                     </div>
+                  )}
+                  {!isLoading && (
+                    <span className={`text-xs tabular-nums ${overLimit ? 'font-medium text-red-600' : 'text-slate-400'}`}>
+                      {charCount.toLocaleString()}
+                      {platform.charLimit ? ` / ${platform.charLimit.toLocaleString()}` : ''} characters
+                    </span>
                   )}
                 </div>
 
-                {currentGeneration.isLoading ? (
+                {isLoading ? (
                   <div className="px-6 py-8">
                     <div className="mb-8 space-y-3">
                       <div className="h-3 w-11/12 animate-pulse rounded bg-slate-100" />
@@ -432,6 +487,12 @@ function DashboardContent() {
                       <p className="mt-4 text-xs text-slate-400">This usually takes one to two minutes.</p>
                     </div>
                   </div>
+                ) : view === 'preview' ? (
+                  <PostPreview
+                    modality={currentGeneration.selectedModality}
+                    text={currentGeneration.generatedPost}
+                    images={images}
+                  />
                 ) : (
                   <textarea
                     ref={editorRef}
@@ -440,6 +501,15 @@ function DashboardContent() {
                     placeholder="Generated content..."
                     className="block w-full resize-none border-0 px-6 py-5 text-[15px] leading-relaxed text-slate-800 focus:outline-none focus:ring-0"
                   />
+                )}
+
+                {!isLoading && platform.charLimit && (
+                  <div className="h-1 w-full bg-slate-100">
+                    <div
+                      className={`h-full transition-all ${overLimit ? 'bg-red-500' : usage > 85 ? 'bg-amber-500' : 'bg-brand-500'}`}
+                      style={{ width: `${usage}%` }}
+                    />
+                  </div>
                 )}
               </div>
 
@@ -458,7 +528,7 @@ function DashboardContent() {
                         />
                         <button
                           onClick={() => downloadImage(image, index)}
-                          className="btn absolute right-3 top-3 h-8 bg-white/95 px-3 text-xs text-slate-800 opacity-0 shadow-card transition-opacity hover:bg-white group-hover:opacity-100"
+                          className="btn absolute right-3 top-3 h-8 bg-white/95 px-3 text-xs text-slate-800 opacity-0 shadow-card transition-opacity hover:bg-white focus-visible:opacity-100 group-hover:opacity-100"
                         >
                           <Download className="h-3.5 w-3.5" />
                           Download
@@ -471,16 +541,14 @@ function DashboardContent() {
             </section>
 
             {/* Side panel */}
-            <aside className="space-y-6">
-              {!currentGeneration.isLoading && (
+            <aside className="space-y-6 lg:sticky lg:top-8">
+              {!isLoading && (
                 <div className="card p-5">
-                  <div className="mb-3 flex items-center gap-2">
+                  <div className="mb-1 flex items-center gap-2">
                     <Wand2 className="h-4 w-4 text-brand-600" />
-                    <h2 className="text-sm font-semibold text-slate-900">Refine</h2>
+                    <h2 className="text-sm font-semibold text-slate-900">Refine with Audy</h2>
                   </div>
-                  <p className="mb-3 text-xs text-slate-500">
-                    Ask Audy to change tone, length, structure, or add a visual.
-                  </p>
+                  <p className="mb-4 text-xs text-slate-500">Ask for changes to tone, length, or structure, or request a visual.</p>
                   <textarea
                     ref={followupPromptRef}
                     value={followupPrompt}
@@ -491,10 +559,26 @@ function DashboardContent() {
                     rows={3}
                     disabled={processing}
                   />
+                  {!followupPrompt && !processing && (
+                    <div className="mt-3 flex flex-wrap gap-1.5">
+                      {REFINE_SUGGESTIONS.map((suggestion) => (
+                        <button
+                          key={suggestion}
+                          onClick={() => {
+                            setFollowupPrompt(suggestion);
+                            followupPromptRef.current?.focus();
+                          }}
+                          className="rounded-full border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600 transition-colors hover:border-brand-200 hover:bg-brand-50 hover:text-brand-700"
+                        >
+                          {suggestion}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                   <button
                     onClick={handleFollowup}
                     disabled={processing || !followupPrompt.trim()}
-                    className="btn-primary mt-3 w-full"
+                    className="btn-primary mt-4 w-full"
                   >
                     {isFollowupRunning ? (
                       <>
@@ -513,7 +597,7 @@ function DashboardContent() {
                   )}
 
                   {followupError && (
-                    <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-xs text-red-700">
+                    <div className="mt-3 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-xs text-red-700" role="alert">
                       <AlertCircle className="mt-0.5 h-3.5 w-3.5 flex-shrink-0" />
                       <span>{followupError}</span>
                     </div>
@@ -527,6 +611,7 @@ function DashboardContent() {
                 <div className="card overflow-hidden">
                   <button
                     onClick={() => setLogsExpanded(!logsExpanded)}
+                    aria-expanded={logsExpanded}
                     className="flex w-full items-center justify-between px-5 py-3.5 text-left hover:bg-slate-50"
                   >
                     <span className="flex items-center gap-2 text-sm font-semibold text-slate-900">
@@ -560,27 +645,70 @@ function DashboardContent() {
   // -------------------------------------------------------------------------
   return (
     <AppShell currentPage="dashboard">
-      <div className="mx-auto max-w-3xl px-4 py-12 sm:px-8 lg:py-20">
-        <div className="mb-8">
-          <h1 className="text-3xl font-semibold tracking-tight text-slate-900">What should we create today?</h1>
-          <p className="mt-2 text-slate-500">
+      <div className="mx-auto max-w-3xl px-4 py-10 sm:px-8 lg:py-16">
+        <div className="mb-10">
+          <p className="eyebrow text-brand-600">Create</p>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-900">What should we create today?</h1>
+          <p className="mt-2 max-w-2xl text-slate-500">
             Audy researches your company knowledge and the web, studies high-performing posts, and drafts content in
             your brand&apos;s voice.
           </p>
         </div>
 
         {error && (
-          <div className="mb-4 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
+          <div className="mb-6 flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800" role="alert">
             <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0" />
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="font-medium">Something went wrong</p>
-              <p className="mt-0.5 text-red-700">{error}</p>
+              <p className="mt-0.5 break-words text-red-700">{error}</p>
             </div>
+            <button onClick={() => setError(null)} className="btn-icon h-7 w-7 text-red-500 hover:bg-red-100 hover:text-red-700" aria-label="Dismiss">
+              <X className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
 
+        {/* Step 1: platform */}
+        <div className="mb-6">
+          <p className="label">Platform</p>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4" role="radiogroup" aria-label="Platform">
+            {PLATFORMS.map(({ id, label, hint, icon: Icon }) => {
+              const active = selectedModality === id;
+              return (
+                <button
+                  key={id}
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setSelectedModality(id)}
+                  className={`relative flex flex-col items-start rounded-xl border bg-white p-3.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 ${
+                    active
+                      ? 'border-brand-500 shadow-card ring-1 ring-brand-500'
+                      : 'border-slate-200 hover:border-slate-300 hover:shadow-card'
+                  }`}
+                >
+                  <span
+                    className={`mb-3 flex h-8 w-8 items-center justify-center rounded-lg ${
+                      active ? 'bg-brand-600 text-white' : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    <Icon className="h-4 w-4" />
+                  </span>
+                  <span className="text-sm font-medium text-slate-900">{label}</span>
+                  <span className="mt-0.5 text-xs text-slate-500">{hint}</span>
+                  {active && <CheckCircle2 className="absolute right-3 top-3 h-4 w-4 text-brand-600" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Step 2: brief */}
+        <label htmlFor="prompt" className="label">
+          Brief
+        </label>
         <div className="card transition-shadow focus-within:border-brand-300 focus-within:shadow-elevated">
           <textarea
+            id="prompt"
             ref={userPromptRef}
             value={userPrompt}
             onChange={(e) => setUserPrompt(e.target.value)}
@@ -590,67 +718,43 @@ function DashboardContent() {
             rows={4}
           />
 
-          <div className="flex flex-col gap-3 border-t border-slate-100 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="inline-flex max-w-full overflow-x-auto rounded-lg bg-slate-100 p-0.5" role="radiogroup" aria-label="Platform">
-                {PLATFORMS.map(({ id, label, icon: Icon }) => {
-                  const active = selectedModality === id;
-                  return (
-                    <button
-                      key={id}
-                      role="radio"
-                      aria-checked={active}
-                      onClick={() => setSelectedModality(id)}
-                      className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1.5 text-xs font-medium transition-all ${
-                        active ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5" />
-                      {label}
-                    </button>
-                  );
-                })}
-              </div>
-              <Switch
-                checked={generateImage}
-                onChange={setGenerateImage}
-                label={
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium">
-                    <ImageIcon className="h-3.5 w-3.5" />
-                    Include visual
-                  </span>
-                }
-              />
+          <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-3 py-3">
+            <Switch
+              checked={generateImage}
+              onChange={setGenerateImage}
+              label={
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium">
+                  <ImageIcon className="h-3.5 w-3.5" />
+                  Include visual
+                </span>
+              }
+            />
+            <div className="flex items-center gap-3">
+              <span className="hidden text-xs text-slate-400 sm:inline">
+                <kbd className="font-sans font-medium text-slate-500">Enter</kbd> to create ·{' '}
+                <kbd className="font-sans font-medium text-slate-500">Shift + Enter</kbd> for a new line
+              </span>
+              <button onClick={handleGeneratePost} disabled={processing || !userPrompt.trim()} className="btn-primary">
+                {processing ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    Working…
+                  </>
+                ) : (
+                  <>
+                    Create
+                    <ArrowUp className="h-4 w-4" />
+                  </>
+                )}
+              </button>
             </div>
-
-            <button
-              onClick={handleGeneratePost}
-              disabled={processing || !userPrompt.trim()}
-              className="btn-primary self-end sm:self-auto"
-            >
-              {processing ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  Working…
-                </>
-              ) : (
-                <>
-                  Create
-                  <ArrowUp className="h-4 w-4" />
-                </>
-              )}
-            </button>
           </div>
         </div>
-        <p className="mt-2 px-1 text-xs text-slate-400">
-          Press <kbd className="font-sans font-medium text-slate-500">Enter</kbd> to create,{' '}
-          <kbd className="font-sans font-medium text-slate-500">Shift + Enter</kbd> for a new line.
-        </p>
 
         {!userPrompt && (
-          <div className="mt-8">
-            <p className="eyebrow mb-3">Try one of these</p>
-            <div className="flex flex-wrap gap-2">
+          <div className="mt-6">
+            <p className="eyebrow mb-3">Need inspiration?</p>
+            <div className="grid gap-2 sm:grid-cols-3">
               {EXAMPLE_PROMPTS.map((example) => (
                 <button
                   key={example}
@@ -658,7 +762,7 @@ function DashboardContent() {
                     setUserPrompt(example);
                     userPromptRef.current?.focus();
                   }}
-                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-left text-sm text-slate-600 shadow-sm transition-colors hover:border-slate-300 hover:text-slate-900"
+                  className="rounded-lg border border-slate-200 bg-white px-3.5 py-3 text-left text-sm leading-snug text-slate-600 transition-colors hover:border-slate-300 hover:text-slate-900"
                 >
                   {example}
                 </button>
@@ -669,41 +773,40 @@ function DashboardContent() {
 
         {generations.length > 0 && (
           <div className="mt-14">
-            <p className="eyebrow mb-3">Recent content</p>
-            <div className="card divide-y divide-slate-100">
+            <div className="mb-3 flex items-baseline justify-between">
+              <p className="eyebrow">Recent content</p>
+              <span className="text-xs text-slate-400">{generations.length} saved</span>
+            </div>
+            <ul className="card divide-y divide-slate-100">
               {generations.slice(0, 5).map((generation) => {
                 const platform = getPlatform(generation.selectedModality);
                 const Icon = platform.icon;
                 return (
-                  <div
-                    key={generation.id}
-                    onClick={() => router.push(`/dashboard?id=${generation.id}`)}
-                    className="group flex cursor-pointer items-center gap-4 px-4 py-3.5 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-slate-50"
-                  >
+                  <li key={generation.id} className="group relative flex items-center gap-4 px-4 py-3.5 transition-colors first:rounded-t-xl last:rounded-b-xl hover:bg-slate-50">
                     <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white">
                       <Icon className="h-4 w-4 text-slate-500" />
                     </div>
-                    <div className="min-w-0 flex-1">
+                    <button
+                      onClick={() => router.push(`/dashboard?id=${generation.id}`)}
+                      className="min-w-0 flex-1 text-left after:absolute after:inset-0 focus-visible:outline-none"
+                    >
                       <p className="truncate text-sm font-medium text-slate-900">{generation.userPrompt}</p>
                       <p className="mt-0.5 text-xs text-slate-500">
                         {platform.label} · {formatDate(generation.timestamp)}
                       </p>
-                    </div>
+                    </button>
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleDeleteGeneration(generation.id);
-                      }}
-                      className="btn-icon opacity-0 hover:text-red-600 group-hover:opacity-100"
+                      onClick={() => handleDeleteGeneration(generation.id)}
+                      className="btn-icon relative z-10 opacity-0 hover:text-red-600 focus-visible:opacity-100 group-hover:opacity-100"
                       title="Delete"
                       aria-label="Delete"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           </div>
         )}
       </div>

@@ -12,6 +12,7 @@ import {
   Lightbulb,
   Loader2,
   FileText,
+  Circle,
 } from 'lucide-react';
 import { companyDataAPI } from '../../services/api';
 import AppShell from '../../components/Sidebar';
@@ -101,6 +102,9 @@ const CompanyDataPage = () => {
   const hasChanges =
     !!companyData && Object.keys(editedData).some((key) => (editedData[key] || '') !== (companyData[key] || ''));
 
+  const completed = FIELDS.filter(({ key }) => (editedData[key] || '').trim()).length;
+  const completion = Math.round((completed / FIELDS.length) * 100);
+
   let body;
   if (loading) {
     body = (
@@ -151,7 +155,35 @@ const CompanyDataPage = () => {
         </section>
 
         {/* Knowledge base */}
-        <aside className="space-y-6">
+        <aside className="space-y-6 lg:sticky lg:top-8 lg:self-start">
+          <section className="card p-6">
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-sm font-semibold text-slate-900">Profile strength</h2>
+              <span className="text-sm font-semibold tabular-nums text-slate-900">{completion}%</span>
+            </div>
+            <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+              <div
+                className={`h-full rounded-full transition-all ${completion === 100 ? 'bg-emerald-500' : 'bg-brand-600'}`}
+                style={{ width: `${completion}%` }}
+              />
+            </div>
+            <ul className="mt-4 space-y-2">
+              {FIELDS.map(({ key, label }) => {
+                const done = !!(editedData[key] || '').trim();
+                return (
+                  <li key={key} className="flex items-center gap-2 text-sm">
+                    {done ? (
+                      <CheckCircle2 className="h-4 w-4 flex-shrink-0 text-emerald-500" />
+                    ) : (
+                      <Circle className="h-4 w-4 flex-shrink-0 text-slate-300" />
+                    )}
+                    <span className={done ? 'text-slate-600' : 'text-slate-400'}>{label}</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+
           <section className="card p-6">
             <div className="mb-4 flex h-10 w-10 items-center justify-center rounded-lg bg-brand-50">
               <FileText className="h-5 w-5 text-brand-600" />
@@ -182,7 +214,8 @@ const CompanyDataPage = () => {
       <div className="mx-auto max-w-6xl px-4 py-6 sm:px-8 lg:py-10">
         <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Company knowledge</h1>
+            <p className="eyebrow text-brand-600">Workspace</p>
+            <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-900">Company knowledge</h1>
             <p className="mt-1 text-sm text-slate-500">What Audy knows about your business.</p>
           </div>
 
@@ -223,6 +256,15 @@ const CompanyDataPage = () => {
 
         {body}
       </div>
+
+      {hasChanges && (
+        <div className="sticky bottom-0 z-20 flex items-center justify-between gap-3 border-t border-slate-200 bg-white/95 px-4 py-3 backdrop-blur sm:hidden">
+          <span className="text-sm text-slate-600">Unsaved changes</span>
+          <button onClick={handleUpdate} disabled={updating} className="btn-primary h-9">
+            {updating ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Save'}
+          </button>
+        </div>
+      )}
 
       <PDFUploader isOpen={showPDFUploader} onClose={() => setShowPDFUploader(false)} />
     </AppShell>
